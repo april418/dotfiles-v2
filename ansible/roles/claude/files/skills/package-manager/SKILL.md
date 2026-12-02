@@ -101,14 +101,16 @@ UV_EXCLUDE_NEWER=9999-01-01 uv sync
 
 `<nvm>` は nvm の置き場所で、`NVM_DIR` が空でなければそれ、空なら `$XDG_CONFIG_HOME/nvm`、`XDG_CONFIG_HOME` も空なら `~/.nvm` である（nvm の install.sh と同じ規則）。
 
+Bash の呼び出しの間でシェルの状態は引き継がれないので、`nvm use` は PM のコマンドと同じ呼び出しに `&&` で繋ぐ。
+
 ```bash
-source <nvm>/nvm.sh && nvm use <version>
+source <nvm>/nvm.sh && nvm use <version> && <pm> <コマンド>
 ```
 
 インストールされていない場合:
 
 ```bash
-source <nvm>/nvm.sh && nvm install <version>
+source <nvm>/nvm.sh && nvm install <version> && <pm> <コマンド>
 ```
 
 **mise（ポリグロット対応）:**
