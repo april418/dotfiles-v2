@@ -114,8 +114,8 @@ matcher・コマンド・`statusMessage`・`timeout` といった登録の内容
 Codex はフックの `additionalContext` が上限を超えると、全文をファイルに保存し、先頭と末尾の抜粋と保存先をモデルに渡す。
 既定の上限は概算 2,500 トークンで、4 バイトを約 1 トークンとして数える。
 会話の要約後と resume 時に判断ログを復元する `reload-claude-md.sh` には、Codex 側で `additionalContextLimit: 9000` を設定する。
-これでフックが返す最大 9,000 文字が収まる。案内文とログの合計が 9,000 文字を超えると、フックはログ本文を省き、
-元のファイルを読むようモデルに伝える。
+これでフックが返す最大 9,000 文字が収まる。フックは状態ファイルの `## 決まった前提` 節を先に載せ、残りの枠に
+ほかの本文の新しい側を載せる。収まらない分は省き、省いたことと、元のファイルを読むことをモデルに伝える。
 
 同じロールで、`ansible/roles/claude/files/agents/*.md` を Codex の subagent（`~/.codex/agents/<名前>.toml`）にする。
 frontmatter の `name` と `description`、本文を写し、`tools` と `model` は写さないので、ツールと権限は呼び出したセッションのものになる。

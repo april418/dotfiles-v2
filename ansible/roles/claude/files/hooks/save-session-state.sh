@@ -15,7 +15,8 @@
 # 作業中に同じファイルへ追記する（グローバル指示「判断ログ」を参照）。
 #
 # そのため既存の内容は消さない。機械が拾える節だけを差し替え、モデルが
-# 書いた節はそのまま残す。
+# 書いた節はそのまま残す。「決まった前提」節が無いファイルにだけ、空の節を
+# 1 行目の見出しの直後に差し込む（置き場所の理由は下の premises_heading）。
 #
 # 圧縮はブロックしない。PreCompact は exit 2 でブロックできるが、自動 compact
 # を止めると context が溢れたまま進めなくなる。
@@ -124,12 +125,24 @@ marker = "## 作業ツリーの状態（自動収集"
 # ファイルを読んだモデルが印より前に書き足さないためにある。
 end_marker = "<!-- 作業ツリーの状態はここまで。PreCompact フックが毎回書き換えるので、追記はこの行より後ろへ -->"
 
+# 「決まった前提」節。見出しと終わりの印は reload-claude-md.sh と同じ文字列にする。モデルが置き場所を
+# 選ぶと末尾に置かれ、後から足した判断が節に入る。そこで節の無いファイルには、このフックが 1 行目の
+# 見出しの直後に差し込む。
+premises_heading = "## 決まった前提"
+premises_end = "<!-- 決まった前提はここまで。前提の行はこの印より上に書く -->"
+premises_section = (
+    f"{premises_heading}\n\n"
+    "<!-- グローバル指示の「判断ログ」節の書き方で、ユーザーが決めた方針と制約を 1 行ずつ置く -->\n\n"
+    f"{premises_end}\n\n"
+)
+
 header = (
     "# セッション状態\n\n"
     "compact で失われる判断と状態を、圧縮の外側に置くためのファイル。\n"
     "「作業ツリーの状態」節は PreCompact フックが毎回書き換える。\n"
     "それ以外の節はモデルが書く。消さないこと。\n\n"
-    "## 判断ログ\n\n"
+    + premises_section
+    + "## 判断ログ\n\n"
     "グローバル指示の「判断ログ」節の書き方で、ここへ追記する。\n"
 )
 
@@ -212,6 +225,25 @@ while i < len(lines):
     else:
         i = skip_legacy_auto(lines, i + 1)
 kept = "".join(kept_lines).rstrip() or header
+
+
+def has_premises(text):
+    # コードブロックの中で引用された見出しは節と見なさない。reload-claude-md.sh と同じ判定。
+    in_fence = False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            in_fence = not in_fence
+        elif not in_fence and line.rstrip() == premises_heading:
+            return True
+    return False
+
+
+if not has_premises(kept):
+    first, _, after = kept.partition("\n")
+    if first.startswith("# "):
+        kept = f"{first}\n\n{premises_section}{after.lstrip(chr(10))}".rstrip()
+    else:
+        kept = (premises_section + kept).rstrip()
 
 # 末尾に改行を付ける。無いと、シェルの >> で足した最初の行が終わりの印にくっつく。
 state.write_text(f"{kept}\n\n{auto}\n\n{end_marker}\n", encoding="utf-8", errors="surrogateescape")

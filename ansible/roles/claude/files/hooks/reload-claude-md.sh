@@ -44,6 +44,13 @@
 # 上限を超えたら古い側を行の単位で省き、新しい側を上限まで出す。状態ファイルは追記で
 # 育ち、最近の判断と、直前の PreCompact が書いた作業ツリーの状態は末尾にある。省いた
 # ことは本文の頭に書く。黙って落とすと、全部載ったものとして扱われる。
+#
+# ## 「決まった前提」節は先に出す
+#
+# ユーザーが決めた方針は、決めた時点では末尾にあっても、追記が続くと古い側へ押し出されて
+# 省かれる。同じ内容が後ろの行に仮置きや推奨として残っていると、決定ではなく仮置きとして
+# 読まれる。そこで `## 決まった前提` 節だけは位置によらず抜き出し、ほかの本文より先に出す。
+# 節にも上限を設けて残りを判断ログに回し、超えた分は省いたと書く。
 set -uo pipefail
 
 INPUT="$(cat)"
@@ -126,6 +133,15 @@ else:
     )
 heading = f"\n\n# この作業ディレクトリの状態 ({STATE})\n\n"
 
+PREMISES_HEADING = "## 決まった前提"
+# 節の終わりの印。save-session-state.sh が節と一緒に置く。印が無いと、節の後ろに見出しの
+# 無い追記が続いたとき、その行まで節として先に出してしまう。
+PREMISES_END = "<!-- 決まった前提はここまで。前提の行はこの印より上に書く -->"
+# 節に回す上限。節が育ちすぎて判断ログの新しい側が載らなくなると、直前の作業の続きが
+# 分からなくなるので、全体の上限の半分より下に置く。
+MAX_PREMISES_CHARS = 3_500
+NOTE_BUDGET = 200  # 省略の注記 1 つを収める分
+
 
 def u16(s):
     # ハーネスの判定は JS の length で、UTF-16 のコード単位を数える。絵文字のような
@@ -133,12 +149,34 @@ def u16(s):
     return len(s.encode("utf-16-le")) // 2
 
 
-if u16(lead + heading + body) > MAX_TOTAL_CHARS:
-    NOTE_BUDGET = 200  # 下の省略の注記を収める分
-    budget = MAX_TOTAL_CHARS - u16(lead + heading) - NOTE_BUDGET
-    # 判断は日付で始まる 1 行の箇条書きで、見出しを持たないものが多い。見出しで
-    # 切ると、末尾の作業ツリーの状態の節まで飛んで最近の判断を落とすので、行で切る。
-    lines = body.splitlines(keepends=True)
+def split_premises(lines):
+    """「決まった前提」節を抜き出す。
+
+    返すのは (節の行, 残りの行, 見出しの行番号)。節が無ければ ([], lines, None)。
+    節は見出しから、終わりの印か次の `#`・`##` の見出しの前まで。印はどちらにも残さない。
+    見出しを探すときはコードブロックの中で引用された見出しを飛ばすが、節の中ではフェンスを
+    数えない。閉じ忘れのフェンスが 1 つあるだけで、判断ログ全体が前提として先に出るのを防ぐ。
+    """
+    in_fence = False
+    start = None
+    for i, line in enumerate(lines):
+        if start is None:
+            if line.startswith("```"):
+                in_fence = not in_fence
+            elif not in_fence and line.rstrip() == PREMISES_HEADING:
+                start = i
+            continue
+        if line.rstrip() == PREMISES_END:
+            return lines[start:i], lines[:start] + lines[i + 1 :], start + 1
+        if line.startswith("# ") or line.startswith("## "):
+            return lines[start:i], lines[:start] + lines[i:], start + 1
+    if start is None:
+        return [], lines, None
+    return lines[start:], lines[:start], start + 1
+
+
+def tail_lines(lines, budget):
+    """末尾から budget に収まるだけの行の開始位置を返す。"""
     start, used = len(lines), 0
     while start > 0 and used + u16(lines[start - 1]) <= budget:
         start -= 1
@@ -149,9 +187,44 @@ if u16(lead + heading + body) > MAX_TOTAL_CHARS:
         while start < len(lines) and not lines[start].startswith("```"):
             start += 1
         start += 1
-    kept = "".join(lines[start:])
-    body = (
-        f"（全 {len(body):,} 文字のうち、新しい側の {len(kept):,} 文字だけを載せた。"
+    return start
+
+
+premises, rest, premises_lineno = split_premises(body.splitlines(keepends=True))
+
+# 見出しと HTML コメントの案内しかない節は出さない。見出しだけを出すと「前提が無い」と
+# 読める文字列が入るうえ、案内文に上限を使う。
+premises_block = ""
+if any(l.strip() and not l.lstrip().startswith("<!--") for l in premises[1:]):
+    if u16("".join(premises)) > MAX_PREMISES_CHARS:
+        # 前提は書き換えて保つので並びに日付の順は無いが、足した行は末尾に来る。
+        s = tail_lines(premises[1:], MAX_PREMISES_CHARS - u16(premises[0]) - NOTE_BUDGET) + 1
+        premises_block = (
+            premises[0]
+            + f"（節の全 {len(premises) - 1} 行のうち、後ろの {max(len(premises) - s, 0)} 行だけを載せた。"
+            f"全文は状態ファイルの {premises_lineno} 行目から Read すること）\n"
+            + "".join(premises[s:])
+        )
+    else:
+        premises_block = "".join(premises)
+    premises_block = premises_block.rstrip() + "\n\n"
+    # 節が勝つのは判断ログの仮置き・推奨に対してだけにする。ユーザーの決定どうしの食い違いまで
+    # 節を勝たせると、書き換え損ねた古い行が、要約にある新しい決定を覆す。
+    lead += (
+        "「決まった前提」節はユーザーが決めた方針と制約なので、判断ログの仮置き・推奨と"
+        "食い違えばこの節を採ること。ユーザーの決定どうしの食い違いは、上の新しさの決め方に従うこと。"
+    )
+
+rest_body = "".join(rest).strip("\n") + "\n"
+if u16(lead + heading + premises_block + rest_body) > MAX_TOTAL_CHARS:
+    rest_lines = rest_body.splitlines(keepends=True)
+    budget = MAX_TOTAL_CHARS - u16(lead + heading + premises_block) - NOTE_BUDGET
+    # 判断は日付で始まる 1 行の箇条書きで、見出しを持たないものが多い。見出しで
+    # 切ると、末尾の作業ツリーの状態の節まで飛んで最近の判断を落とすので、行で切る。
+    kept = "".join(rest_lines[tail_lines(rest_lines, budget):])
+    scope = "「決まった前提」節のほかの" if premises_block else ""
+    rest_body = (
+        f"（{scope}全 {len(rest_body):,} 文字のうち、新しい側の {len(kept):,} 文字だけを載せた。"
         "古い判断が要るときは、全文を grep するか offset を付けて Read すること）\n\n"
         + kept
     )
@@ -159,7 +232,7 @@ if u16(lead + heading + body) > MAX_TOTAL_CHARS:
 print(json.dumps({
     "hookSpecificOutput": {
         "hookEventName": "SessionStart",
-        "additionalContext": lead + heading + body,
+        "additionalContext": lead + heading + premises_block + rest_body,
     }
 }))
 PY
