@@ -1,7 +1,12 @@
 # .claude/ には Claude Code の worktree や実行時のファイルが置かれる。prettier は .git/info/exclude を読まない。
+# メインの checkout から worktree のファイルを指すとこの行で外れ、何も検査せずに通るので、worktree の中から流す。
 .claude/*
 !.claude/CLAUDE.md
 # ccstatusline の TUI が書き出す形のまま置き、書き出したものを貼り直したときに差分を出さない。
 ansible/roles/claude/files/ccstatusline.json
 # yomiyasu の check が git の最上位に作る状態フォルダ。中の .gitignore を prettier は読まない。
 .yomiyasu/
+# Codex の取り込みが .claude/CLAUDE.md を写して作る AGENTS.md と、prompt-audit の出力。追跡しないローカルの
+# ファイルで、.git/info/exclude で外している。--write . で書き換わると元に戻せない。
+/AGENTS.md
+/prompt-audit-*.md
