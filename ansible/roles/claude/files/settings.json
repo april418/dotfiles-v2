@@ -24,7 +24,6 @@
       "Bash(awk:*)",
       "Bash(cat:*)",
       "Bash(cd:*)",
-      "Bash(codex exec:*)",
       "Bash(cp:*)",
       "Bash(date:*)",
       "Bash(df:*)",
@@ -142,6 +141,10 @@
       "Bash(which:*)"
     ],
     "ask": [
+      "Bash(claude *--print*)",
+      "Bash(claude *-p *)",
+      "Bash(claude *-p)",
+      "Bash(codex exec:*)",
       "Bash(git fetch *--upl*)",
       "Bash(git ls-remote *--exe*)",
       "Bash(git ls-remote *--u*)",
