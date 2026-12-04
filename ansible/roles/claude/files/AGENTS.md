@@ -2,7 +2,8 @@
 
 すべてのプロジェクトで読み込まれる指示である。ここには毎回の作業で効く判断だけを
 置く。手順は skill と `evacuate` などのスクリプトに、コードコメントの規則は
-`~/.claude/rules/code-comments.md` にある。
+`~/.claude/rules/code-comments.md` に、メモリと覚えておくことの置き場所は
+`~/.claude/rules/memory-placement.md` にある。
 
 ## 言語
 
