@@ -67,10 +67,10 @@ class HookTestCase(unittest.TestCase):
             return ""
         return json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"]
 
-    def save(self):
+    def save(self, cwd=CWD):
         return subprocess.run(
             ["bash", str(HOOKS / "save-session-state.sh")],
-            input=json.dumps({"cwd": CWD, "trigger": "auto", "session_id": "t", "transcript_path": ""}),
+            input=json.dumps({"cwd": cwd, "trigger": "auto", "session_id": "t", "transcript_path": ""}),
             capture_output=True,
             text=True,
             env=self.env,
@@ -220,6 +220,135 @@ class SaveTest(HookTestCase):
         self.save()
         self.assertIn("## 決まった前提", self.state.read_text(encoding="utf-8"))
         self.assertNotIn("## 決まった前提", self.reload())
+
+
+class LaunchDirTest(HookTestCase):
+    """起動した場所といまの cwd が違えば、起動した場所の状態ファイルも足して戻す。"""
+
+    LAUNCH = "/home/test/Repositories/launch"
+    MOVED = "/home/test/Repositories/launch/.claude/worktrees/x"
+
+    def path_for(self, cwd):
+        return self.home / ".claude/session-state" / f"{state_key(cwd)}.md"
+
+    def transcript(self, first_cwd, cwds=None):
+        t = self.home / "t.jsonl"
+        lines = [{"type": "queue-operation"}]
+        if cwds is None:
+            cwds = [first_cwd, self.MOVED] if first_cwd else []
+        lines += [{"type": "user", "cwd": c} for c in cwds]
+        t.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
+        return t
+
+    def run_reload(self, cwd=MOVED, first_cwd=LAUNCH, source="compact", cwds=None):
+        p = subprocess.run(
+            ["bash", str(HOOKS / "reload-claude-md.sh")],
+            input=json.dumps({"cwd": cwd, "source": source, "transcript_path": str(self.transcript(first_cwd, cwds))}),
+            capture_output=True,
+            text=True,
+            env=self.env,
+            check=True,
+        )
+        if not p.stdout.strip():
+            return ""
+        return json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    def test_launch_file_is_added_when_moved_file_is_missing(self):
+        launch = self.path_for(self.LAUNCH)
+        launch.write_text("- 2026-12-04 移る前に決めた判断\n", encoding="utf-8")
+        out = self.run_reload()
+        self.assertIn("移る前に決めた判断", out)
+        self.assertIn(f"前にいた場所の状態 ({launch})", out)
+        # 新しい判断の書き先はいまの cwd 側のまま。
+        self.assertIn(f"{self.path_for(self.MOVED)} の「判断ログ」節へ追記", out)
+
+    def test_current_file_comes_first(self):
+        self.path_for(self.MOVED).write_text("- 2026-12-04 移った後の判断\n", encoding="utf-8")
+        self.path_for(self.LAUNCH).write_text("- 2026-12-04 移る前の判断\n", encoding="utf-8")
+        out = self.run_reload()
+        self.assertLess(out.index("移った後の判断"), out.index("移る前の判断"))
+
+    def test_session_launched_here_gets_nothing_extra(self):
+        self.path_for(self.MOVED).write_text("- 2026-12-04 自分の判断\n", encoding="utf-8")
+        self.path_for(self.LAUNCH).write_text("- 2026-12-04 別の作業の判断\n", encoding="utf-8")
+        out = self.run_reload(first_cwd=self.MOVED)
+        self.assertIn("自分の判断", out)
+        self.assertNotIn("別の作業の判断", out)
+
+    def test_no_cwd_in_transcript_gets_nothing_extra(self):
+        self.path_for(self.MOVED).write_text("- 2026-12-04 自分の判断\n", encoding="utf-8")
+        self.path_for(self.LAUNCH).write_text("- 2026-12-04 別の作業の判断\n", encoding="utf-8")
+        self.assertNotIn("別の作業の判断", self.run_reload(first_cwd=None))
+
+    def test_both_large_still_fit_with_launch_premises(self):
+        self.path_for(self.MOVED).write_text(log_lines(200) + "- 2026-12-04 移った後の最新の判断\n", encoding="utf-8")
+        self.path_for(self.LAUNCH).write_text(
+            "# セッション状態\n\n## 決まった前提\n\n"
+            + PREMISE
+            + END
+            + "\n\n## 判断ログ\n\n"
+            + log_lines(200)
+            + "- 2026-12-04 移る前の最新の判断\n",
+            encoding="utf-8",
+        )
+        out = self.run_reload()
+        self.assertIn("移った後の最新の判断", out)
+        self.assertIn("移る前の最新の判断", out)
+        self.assertIn(PREMISE.strip(), out)
+        self.assertLessEqual(u16(out[out.index("# 前にいた場所の状態") :]), 3_500)
+        self.assertLessEqual(u16(out), LIMIT)
+
+    def test_launch_auto_section_is_dropped(self):
+        self.path_for(self.LAUNCH).write_text(
+            "- 2026-12-04 移る前の判断\n\n## 作業ツリーの状態（自動収集 / trigger=auto / x）\n\ncwd: `/x`\n\n"
+            "（作業中のリポジトリを特定できなかった）\n\n"
+            "<!-- 作業ツリーの状態はここまで。PreCompact フックが毎回書き換えるので、追記はこの行より後ろへ -->\n"
+            "- 2026-12-04 印の後ろの判断\n",
+            encoding="utf-8",
+        )
+        out = self.run_reload()
+        self.assertIn("移る前の判断", out)
+        self.assertIn("印の後ろの判断", out)
+        self.assertNotIn("cwd: `/x`", out)
+
+    def test_legacy_auto_section_keeps_following_lines(self):
+        self.path_for(self.LAUNCH).write_text(
+            "## 作業ツリーの状態（自動収集 / trigger=auto / x）\n\ncwd: `/x`\n\n### repo\n\n- ブランチ: `master`\n"
+            "- 未コミットの変更: なし\n\n- 2026-12-04 節の後ろの判断\n",
+            encoding="utf-8",
+        )
+        out = self.run_reload()
+        self.assertIn("節の後ろの判断", out)
+        self.assertNotIn("- ブランチ: `master`", out)
+
+    MIDDLE = "/home/test/Repositories/launch/.claude/worktrees/y"
+
+    def test_every_previous_place_is_added_newest_first(self):
+        self.path_for(self.LAUNCH).write_text("- 2026-12-04 最初の場所の判断\n", encoding="utf-8")
+        self.path_for(self.MIDDLE).write_text("- 2026-12-04 途中の場所の判断\n", encoding="utf-8")
+        out = self.run_reload(cwds=[self.LAUNCH, self.MIDDLE, self.MOVED])
+        self.assertLess(out.index("途中の場所の判断"), out.index("最初の場所の判断"))
+
+    def test_returning_to_launch_adds_the_worktree(self):
+        self.path_for(self.MIDDLE).write_text("- 2026-12-04 worktree にいた間の判断\n", encoding="utf-8")
+        out = self.run_reload(cwd=self.LAUNCH, cwds=[self.LAUNCH, self.MIDDLE, self.LAUNCH])
+        self.assertIn("worktree にいた間の判断", out)
+
+    def test_many_previous_places_share_the_cap(self):
+        places = [f"/home/test/Repositories/p{i}" for i in range(6)]
+        for place in places:
+            self.path_for(place).write_text(log_lines(50) + f"- 2026-12-04 {place} の最新\n", encoding="utf-8")
+        self.path_for(self.MOVED).write_text(log_lines(200), encoding="utf-8")
+        out = self.run_reload(cwds=[*places, self.MOVED])
+        self.assertIn(f"{places[-1]} の最新", out)
+        self.assertLessEqual(u16(out[out.index("# 前にいた場所の状態") :]), 3_500)
+        self.assertLessEqual(u16(out), LIMIT)
+
+    def test_premises_rule_is_added_when_only_previous_place_has_premises(self):
+        self.path_for(self.LAUNCH).write_text("## 決まった前提\n\n" + PREMISE + END + "\n", encoding="utf-8")
+        out = self.run_reload()
+        self.assertIn(PREMISE.strip(), out)
+        self.assertIn("「決まった前提」節はユーザーが決めた方針と制約", out)
 
 
 if __name__ == "__main__":
