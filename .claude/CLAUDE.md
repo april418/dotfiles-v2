@@ -26,6 +26,10 @@
   消しても配置先には残るので、`~/.claude/settings.json` からも手で消す。
   `hooks` のイベントをやめるときは、キーを消さずに空の並び（`"PostToolUse": []`）を
   残すと、流すたびに配置先の古い登録も空になる
+- Claude の実行時だけツールの挙動を変えたくなったら、`files/settings.json` の allow 規則や
+  skill の例外を足す前に、そのツールのロール（pnpm・npm・uv など）のグローバル設定で解決
+  できないかを見る。グローバル設定ならユーザー自身の操作も同じ扱いになり、skill が自分の規則に
+  例外を掘らずに済む。allow 規則や例外を足すときは、理由と代替案を示してユーザーに選ばせる
 - プラグインの `extraKnownMarketplaces` と `enabledPlugins` は、バージョンを変数で持つため
   `ansible/roles/claude/vars/main.yml` の `claude_plugin_settings` に置き、`files/settings.json` の後に重ねる。
   バージョンを上げたり外したりした後に配置先で流すコマンドは、README の「Claude Code のプラグイン」にある
