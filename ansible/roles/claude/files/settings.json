@@ -141,10 +141,18 @@
       "Bash(which:*)"
     ],
     "ask": [
+      "Bash(claude *--background*)",
+      "Bash(claude *--bg*)",
+      "Bash(claude *--cloud*)",
       "Bash(claude *--print*)",
       "Bash(claude *-p *)",
       "Bash(claude *-p)",
+      "Bash(claude plugin eval*)",
+      "Bash(claude ultrareview*)",
+      "Bash(codex * exec *)",
+      "Bash(codex e *)",
       "Bash(codex exec:*)",
+      "Bash(codex review*)",
       "Bash(git fetch *--upl*)",
       "Bash(git ls-remote *--exe*)",
       "Bash(git ls-remote *--u*)",
