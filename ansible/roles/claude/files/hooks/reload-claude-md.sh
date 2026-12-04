@@ -6,6 +6,14 @@
 # 却下した案を実装し始める事故が起きる。圧縮の外側に置いたセッション状態
 # (~/.claude/session-state/<cwd>.md) を compact 直後に戻す。中身は判断
 # （採用案・却下案・却下理由）と作業ツリーの状態。
+#
+# セッションは作業の途中で別のディレクトリ（EnterWorktree で linked worktree など）へ移り、
+# 戻ることもある。移る前の判断は前にいた場所の状態ファイルにあり、cwd のキーでは読めないので、
+# このセッションが前にいた場所のファイルも、新しくいた順に上限付きで後ろに足す。前にいた場所は
+# 会話記録の各行の cwd で取る。会話記録は移った先の projects ディレクトリへ引っ越すので、
+# パスからは取れない。
+# 状態ファイルのキーそのものは cwd のままにする。worktree で起動したセッションは自分のファイルを
+# 読み続け、同じリポジトリの全 worktree が 1 つのファイルで上限を奪い合うこともない。
 #   https://qiita.com/hiranuma/items/60cd5dbf642e346f8be7
 #
 # resume でも戻す。履歴はそのまま読み込まれるが、止まっていた間に同じ cwd の
@@ -84,23 +92,68 @@ HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=./session-state-path.sh
 . "$HOOK_DIR/session-state-path.sh"
 STATE="$(session_state_path "$CWD")"
+TRANSCRIPT="$(extract transcript_path)"
+# 会話記録に出た cwd を、最後に出た順の新しい側から並べる。行ごとに JSON を解くと数十 MB の記録で
+# 遅いので、cwd のキーだけを正規表現で拾う。Codex の会話記録は行の頂上に cwd を持たないので空になる。
+NL=$'\n'
+PREV_STATES=""
+while IFS= read -r prev; do
+  [ -n "$prev" ] || continue
+  path="$(session_state_path "$prev")"
+  [ "$path" != "$STATE" ] || continue
+  case "$NL$PREV_STATES" in *"$NL$path$NL"*) continue ;; esac
+  PREV_STATES="$PREV_STATES$path$NL"
+done < <(
+  python3 - "$TRANSCRIPT" "$CWD" 2>/dev/null <<'PREV'
+import json, re, sys
 
-STATE="$STATE" SOURCE="$SOURCE" python3 <<'PY'
+pat = re.compile(rb'"cwd"\s*:\s*("(?:[^"\\]|\\.)*")')
+last = {}
+try:
+    with open(sys.argv[1], "rb") as f:
+        for n, line in enumerate(f):
+            for m in pat.finditer(line):
+                try:
+                    last[json.loads(m.group(1))] = n
+                except Exception:
+                    pass
+except Exception:
+    pass
+for cwd, _ in sorted(last.items(), key=lambda kv: -kv[1]):
+    if cwd != sys.argv[2]:
+        print(cwd)
+PREV
+)
+
+STATE="$STATE" PREV_STATES="$PREV_STATES" SOURCE="$SOURCE" python3 <<'PY'
 import json, os, pathlib
 
 STATE = pathlib.Path(os.environ["STATE"])
+PREV_STATES = [pathlib.Path(x) for x in os.environ.get("PREV_STATES", "").splitlines() if x]
 SOURCE = os.environ.get("SOURCE", "")
 
 # 全体の上限。ハーネスの 10,000 に 1 割のマージンを取る。冒頭「出力量の上限」を参照。
 MAX_TOTAL_CHARS = 9_000
+# 前にいた場所の分を合わせた上限と、1 つの場所で前提節に回す上限。いまの cwd の判断が載る分を残す。
+MAX_PREV_CHARS = 3_500
+MAX_PREV_PREMISES_CHARS = 1_500
+# 残りがこれを切ったら、それより古い場所は足さない。見出しと案内文だけになる。
+MIN_PREV_BLOCK_CHARS = 600
+
+
+def read(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except Exception:
+        return ""
+
 
 # 状態が無い・空なら黙って終わる。見出しだけを返すと「判断が無い」と読める
 # 文字列がコンテキストに入る。
-try:
-    body = STATE.read_text(encoding="utf-8")
-except Exception:
-    raise SystemExit(0)
-if not body.strip():
+body = read(STATE)
+prev_bodies = [(path, read(path)) for path in PREV_STATES]
+prev_bodies = [(path, b) for path, b in prev_bodies if b.strip()]
+if not body.strip() and not prev_bodies:
     raise SystemExit(0)
 
 append_rule = (
@@ -190,6 +243,105 @@ def tail_lines(lines, budget):
     return start
 
 
+AUTO_HEADING = "## 作業ツリーの状態"
+AUTO_END = "<!-- 作業ツリーの状態はここまで"
+# 終わりの印が無い古い形式で、自動収集の節に出る行。save-session-state.sh の skip_legacy_auto と同じ形。
+AUTO_LINE_PREFIXES = ("cwd: `", "### ", "- ブランチ: `", "- 未コミットの変更", "- 直近のコミット", "（作業中のリポジトリを特定できなかった）")
+
+
+def drop_auto_section(lines):
+    """PreCompact が書く作業ツリーの状態の節を除く。前にいた場所のそれは、いまの cwd の状態ではない。
+
+    印の無い古い形式では、節に出る形の行だけを飛ばし、その後ろのモデルの行は残す。
+    """
+    out, i = [], 0
+    while i < len(lines):
+        if not lines[i].startswith(AUTO_HEADING):
+            out.append(lines[i])
+            i += 1
+            continue
+        end = next((k for k in range(i + 1, len(lines)) if lines[k].startswith(AUTO_END)), None)
+        if end is not None:
+            i = end + 1
+            continue
+        i += 1
+        in_fence = False
+        while i < len(lines):
+            t = lines[i].rstrip("\r\n")
+            if t.startswith("```"):
+                in_fence = not in_fence
+            elif not in_fence and t and not t.startswith(AUTO_LINE_PREFIXES):
+                break
+            i += 1
+    return out
+
+
+PREMISES_RULE = (
+    "「決まった前提」節はユーザーが決めた方針と制約なので、判断ログの仮置き・推奨と"
+    "食い違えばこの節を採ること。ユーザーの決定どうしの食い違いは、上の新しさの決め方に従うこと。"
+)
+
+
+def prev_block(path, text, room):
+    """前にいた場所の状態ファイルを、前提節と新しい側に分けて room に収める。
+
+    前提を判断と一緒に末尾から切ると、大きいファイルでは前提から落ちるので、前提は別の枠で先に置く。
+    返すのは (ブロック, 前提を載せたか)。
+    """
+    premises, rest, _ = split_premises(drop_auto_section(text.splitlines(keepends=True)))
+    head = (
+        f"\n\n# 前にいた場所の状態 ({path})\n\n"
+        "（このセッションは前にこの場所にいた。そこで下した判断はこちらに残る。同じ場所のほかの"
+        "セッションの判断も混ざるので、いまの作業に関わるものだけを使うこと。新しく書く判断は、"
+        "冒頭に書いた追記先へ書くこと）\n\n"
+    )
+    premises_text = ""
+    if any(l.strip() and not l.lstrip().startswith("<!--") for l in premises[1:]):
+        cap = min(MAX_PREV_PREMISES_CHARS, room // 2)
+        premises_text = "".join(premises).strip("\n") + "\n"
+        if u16(premises_text) > cap:
+            body_lines = premises[1:]
+            s0 = tail_lines(body_lines, cap - u16(premises[0]) - NOTE_BUDGET)
+            premises_text = (
+                premises[0]
+                + f"（節の全 {len(body_lines)} 行のうち、後ろの {len(body_lines) - s0} 行だけを載せた）\n"
+                + "".join(body_lines[s0:]).strip("\n")
+                + "\n"
+            )
+        premises_text += "\n"
+    rest_text = "".join(rest).strip("\n") + "\n"
+    space = room - u16(head + premises_text)
+    if u16(rest_text) > space:
+        lines = rest_text.splitlines(keepends=True)
+        kept = "".join(lines[tail_lines(lines, max(space - NOTE_BUDGET, 0)) :])
+        rest_text = f"（全 {len(rest_text):,} 文字のうち、新しい側の {len(kept):,} 文字だけを載せた）\n\n" + kept
+    return head + premises_text + rest_text, bool(premises_text)
+
+
+# 前にいた場所のファイルを、最近いた順に、合わせて上限まで載せる。
+prev_part = ""
+prev_has_premises = False
+remaining = MAX_PREV_CHARS
+for path, text in prev_bodies:
+    if remaining < MIN_PREV_BLOCK_CHARS:
+        break
+    block, has_premises = prev_block(path, text, remaining)
+    prev_part += block
+    prev_has_premises |= has_premises
+    remaining -= u16(block)
+if prev_has_premises:
+    lead += PREMISES_RULE
+
+if not body.strip():
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": lead.replace("以下はこの作業ディレクトリの状態ファイル", "以下はこのセッションが前にいた場所の状態ファイル", 1)
+            + prev_part,
+        }
+    }))
+    raise SystemExit(0)
+
 premises, rest, premises_lineno = split_premises(body.splitlines(keepends=True))
 
 # 見出しと HTML コメントの案内しかない節は出さない。見出しだけを出すと「前提が無い」と
@@ -210,15 +362,13 @@ if any(l.strip() and not l.lstrip().startswith("<!--") for l in premises[1:]):
     premises_block = premises_block.rstrip() + "\n\n"
     # 節が勝つのは判断ログの仮置き・推奨に対してだけにする。ユーザーの決定どうしの食い違いまで
     # 節を勝たせると、書き換え損ねた古い行が、要約にある新しい決定を覆す。
-    lead += (
-        "「決まった前提」節はユーザーが決めた方針と制約なので、判断ログの仮置き・推奨と"
-        "食い違えばこの節を採ること。ユーザーの決定どうしの食い違いは、上の新しさの決め方に従うこと。"
-    )
+    if PREMISES_RULE not in lead:
+        lead += PREMISES_RULE
 
 rest_body = "".join(rest).strip("\n") + "\n"
-if u16(lead + heading + premises_block + rest_body) > MAX_TOTAL_CHARS:
+if u16(lead + heading + premises_block + rest_body + prev_part) > MAX_TOTAL_CHARS:
     rest_lines = rest_body.splitlines(keepends=True)
-    budget = MAX_TOTAL_CHARS - u16(lead + heading + premises_block) - NOTE_BUDGET
+    budget = MAX_TOTAL_CHARS - u16(lead + heading + premises_block + prev_part) - NOTE_BUDGET
     # 判断は日付で始まる 1 行の箇条書きで、見出しを持たないものが多い。見出しで
     # 切ると、末尾の作業ツリーの状態の節まで飛んで最近の判断を落とすので、行で切る。
     kept = "".join(rest_lines[tail_lines(rest_lines, budget):])
@@ -232,7 +382,7 @@ if u16(lead + heading + premises_block + rest_body) > MAX_TOTAL_CHARS:
 print(json.dumps({
     "hookSpecificOutput": {
         "hookEventName": "SessionStart",
-        "additionalContext": lead + heading + premises_block + rest_body,
+        "additionalContext": lead + heading + premises_block + rest_body + prev_part,
     }
 }))
 PY
