@@ -209,8 +209,8 @@
       "Read(**/*_key*)",
       "Read(**/*_token*)",
       "Read(**/secrets/**)",
-      "Write(**/.env*)",
-      "Write(**/secrets/**)"
+      "Edit(**/.env*)",
+      "Edit(**/secrets/**)"
     ]
   },
   "statusLine": {
