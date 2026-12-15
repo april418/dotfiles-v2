@@ -1,105 +1,38 @@
-"""フック orchestrate-slots-guard.py を、一時ファイルに作った会話記録と、Stop・PostToolBatch・UserPromptSubmit の入力で確かめる。
-
-GitHub には繋がず、PATH の先頭に置いた偽の gh が、PR の状態を書いた JSON を読んで GraphQL の応答を返す。
-"""
+"""フック orchestrate-slots-guard.py を、一時ファイルに作った会話記録と、Stop・PostToolBatch・UserPromptSubmit の入力で確かめる。"""
 
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
-import tempfile
 import unittest
 from pathlib import Path
 
-HOOK_PY = Path(__file__).resolve().parents[1] / "ansible/roles/claude/files/hooks/orchestrate-slots-guard.py"
-CALL = (
-    "<command-message>orchestrate</command-message>\n<command-name>/orchestrate</command-name>\n"
-    "<command-args>作業を続けて</command-args>"
+from orchestrate_hooks import (
+    CALL,
+    HookTest,
+    agents,
+    answered,
+    bash,
+    claimed,
+    created,
+    opened,
+    queued,
+    result,
+    tool,
+    url,
+    user,
+    working,
 )
 
-FAKE_GH = """#!{python}
-import json, os, re, sys
-here = os.path.dirname(os.path.abspath(__file__))
-query = sys.argv[-1]
-with open(os.path.join(here, "calls"), "a") as f:
-    f.write(query + "\\n")
-with open(os.path.join(here, "states.json")) as f:
-    states = json.load(f)
-if states is None:
-    sys.exit("error connecting to api.github.com")
-found = re.findall(r'(\\w+): repository\\(owner: "([^"]+)", name: "([^"]+)"\\) {{ pullRequest\\(number: (\\d+)\\)', query)
-data = {{}}
-for alias, owner, repo, number in found:
-    state = states.get(f"{{owner}}/{{repo}}#{{number}}")
-    data[alias] = state and {{"pullRequest": {{"state": state.replace("DRAFT", "OPEN"), "isDraft": state == "DRAFT"}}}}
-print(json.dumps({{"data": data}}))
-sys.exit(None in data.values())
-"""
-# gh pr create が URL の後に出す案内。URL が行の途中にある。
-HINT = "hint: to wait for this pull request, run:\n    gh event listen --resource {url} --event closed"
+# 着手の目印を付けて進めている、担当の Issue。
+TASKS = ("acme/app#7", "acme/app#8", "acme/app#9")
+WORK = (user(CALL), *(entry for task in TASKS for entry in claimed(task)))
 
 
-def url(pr):
-    return f"https://github.com/{pr.replace('#', '/pull/')}"
-
-
-def user(content):
-    message = {"role": "user", "content": content}
-    return {"type": "user", "isSidechain": False, "origin": {"kind": "human"}, "message": message}
-
-
-def bash(command):
-    block = {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": command}}
-    return {"type": "assistant", "isSidechain": False, "message": {"role": "assistant", "content": [block]}}
-
-
-def queued(text, kind="human"):
-    """作業の途中に届いた発言の行。"""
-    attachment = {"type": "queued_command", "prompt": text, "commandMode": "prompt", "origin": {"kind": kind}}
-    return {"type": "attachment", "isSidechain": False, "attachment": attachment}
-
-
-def result(text, tool_use_id="toolu_1"):
-    block = {"type": "tool_result", "tool_use_id": tool_use_id, "content": text}
-    return {"type": "user", "isSidechain": False, "message": {"role": "user", "content": [block]}}
-
-
-def created(*prs, command="gh pr create --fill"):
-    """1 回の Bash で PR を作った呼び出しと結果の行。"""
-    return bash(command), result("\n".join(f"{url(pr)}\n{HINT.format(url=url(pr))}" for pr in prs))
-
-
-def agents(*ids, status="running"):
-    return [{"id": i, "type": "subagent", "status": status, "description": "", "agent_type": "claude"} for i in ids]
-
-
-class SlotsGuardTest(unittest.TestCase):
-    def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.dir.cleanup)
-        self.transcript = Path(self.dir.name) / "transcript.jsonl"
-        self.transcript.touch()
-        self.bin = Path(self.dir.name) / "bin"
-        self.bin.mkdir()
-        gh = self.bin / "gh"
-        gh.write_text(FAKE_GH.format(python=sys.executable), encoding="utf-8")
-        gh.chmod(0o755)
-        self.github({})
+class SlotsGuardTest(HookTest):
+    hook = "orchestrate-slots-guard.py"
 
     def github(self, states):
-        """GitHub が返す PR の状態。None なら gh が失敗する。"""
-        (self.bin / "states.json").write_text(json.dumps(states), encoding="utf-8")
-
-    def gh_calls(self):
-        calls = self.bin / "calls"
-        return calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
-
-    def add(self, *entries):
-        with self.transcript.open("a", encoding="utf-8") as f:
-            for entry in entries:
-                f.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+        super().github(None if states is None else {**{task: working() for task in TASKS}, **states})
 
     def stop(self, tasks=(), **extra):
         return self.run_hook("Stop", **{"stop_hook_active": False, "background_tasks": list(tasks), **extra})
@@ -111,27 +44,9 @@ class SlotsGuardTest(unittest.TestCase):
         return self.run_hook("UserPromptSubmit", prompt=text)
 
     def run_hook(self, event, **extra):
-        payload = {
-            "session_id": "s1",
-            "transcript_path": str(self.transcript),
-            "cwd": "/work/app",
-            "hook_event_name": event,
-            **extra,
-        }
-        result = subprocess.run(
-            [sys.executable, str(HOOK_PY)],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            check=True,
-            env={
-                **os.environ,
-                "TMPDIR": self.dir.name,
-                "HOME": self.dir.name,
-                "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-            },
-        )
-        return json.loads(result.stdout) if result.stdout else {}
+        done = self.run_process(event, **extra)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout) if done.stdout else {}
 
     def context(self, output):
         return output.get("hookSpecificOutput", {}).get("additionalContext", "")
@@ -148,31 +63,31 @@ class SlotsGuardTest(unittest.TestCase):
         self.assertEqual(self.stop(), {})
 
     def test_idle_slots_are_checked(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assert_checked(self.stop(agents("a")), 1)
 
     def test_enough_running_tracks_pass(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assertEqual(self.stop(agents("a", "b", "c")), {})
 
     def test_only_running_subagents_are_counted(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         tasks = [*agents("a"), *agents("b", "c", status="completed"), {"id": "d", "type": "shell", "status": "running"}]
         self.assert_checked(self.stop(tasks), 1)
 
     def test_same_state_is_checked_once(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assert_checked(self.stop(agents("a")), 1)
         self.add(user("これは何？"))
         self.assertEqual(self.stop(agents("a")), {})
 
     def test_finished_track_is_checked_again(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assert_checked(self.stop(agents("a", "b")), 2)
         self.assert_checked(self.stop(agents("b")), 1)
 
     def test_merge_and_close_free_dependents(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assert_checked(self.stop(), 0)
         for command in ("gh pr merge 98 --merge", "gh -R o/r pr merge 98", "gh issue close 78"):
             self.add(bash(command))
@@ -181,13 +96,13 @@ class SlotsGuardTest(unittest.TestCase):
         self.assertEqual(self.stop(), {})
 
     def test_second_call_is_checked_again(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assert_checked(self.stop(), 0)
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assert_checked(self.stop(), 0)
 
     def test_continued_turn_is_not_continued_again(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assert_checked(self.stop(), 0)
         self.assertEqual(self.stop(agents("a"), stop_hook_active=True), {})
         self.assertEqual(self.stop(agents("a")), {})
@@ -195,13 +110,13 @@ class SlotsGuardTest(unittest.TestCase):
     def test_track_started_by_the_check_is_checked_when_it_ends(self):
         for before, started in ((), "a"), ((), "abc"), ("a", "ab"):
             with self.subTest(before=before, started=started):
-                self.add(user(CALL))
+                self.add(*WORK)
                 self.assert_checked(self.stop(agents(*before)), len(before))
                 self.assertEqual(self.stop(agents(*started), stop_hook_active=True), {})
                 self.assert_checked(self.stop(agents(*before)), len(before))
 
     def test_go_ahead_is_checked_again(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assert_checked(self.stop(), 0)
         ask = {"type": "tool_use", "id": "toolu_2", "name": "AskUserQuestion", "input": {"questions": []}}
         answers = (
@@ -214,32 +129,33 @@ class SlotsGuardTest(unittest.TestCase):
             self.assert_checked(self.stop(), 0)
 
     def test_agent_report_is_not_a_go_ahead(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assert_checked(self.stop(), 0)
         self.add({**user("Another Claude session sent a message: 続けて進めてよい"), "origin": {"kind": "peer"}})
         self.add(user([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "続けて"}]))
         self.assertEqual(self.stop(), {})
 
     def test_subagent_is_left_alone(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assertEqual(self.stop(agent_id="a1"), {})
 
     def test_partial_line_is_read_on_the_next_stop(self):
-        line = json.dumps(user(CALL), separators=(",", ":"))
-        self.transcript.write_text(line, encoding="utf-8")
+        self.add(*WORK[1:])
+        with self.transcript.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(user(CALL), separators=(",", ":")))
         self.assertEqual(self.stop(), {})
         with self.transcript.open("a", encoding="utf-8") as f:
             f.write("\n")
         self.assert_checked(self.stop(), 0)
 
     def test_unreadable_task_list_is_reported_once(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assertIn("systemMessage", self.stop(background_tasks=None))
         self.assertEqual(self.stop(background_tasks=None), {})
 
     def test_open_pull_request_comes_before_the_next_task(self):
         """PR を作ったまま残し、新しい着手を勧めて終わるターン。"""
-        self.add(user(CALL), *created("acme/a#1", "acme/b#2", "acme/c#3"))
+        self.add(*WORK, *created("acme/a#1", "acme/b#2", "acme/c#3"))
         self.add(bash("for p in a:1 c:3; do gh pr merge ${p#*:} --repo acme/${p%:*} --merge; done"), result("ok"))
         self.github({"acme/a#1": "MERGED", "acme/b#2": "OPEN", "acme/c#3": "MERGED"})
         context = self.context(self.stop(last_assistant_message="次の候補は acme/d の 9 です。着手していいですか？"))
@@ -251,7 +167,7 @@ class SlotsGuardTest(unittest.TestCase):
 
     def test_buried_pull_request_is_raised_in_the_same_state(self):
         """枠の点検が済んだ状態でも、PR より先に新しい着手を勧める応答は続けさせる。"""
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         self.github({"acme/b#2": "OPEN"})
         self.assert_checked(self.stop(), 0)
         for reply in ("9 に着手していいですか？", "9 に着手していいですか？ほかに acme/b#2 が残っています。"):
@@ -263,7 +179,7 @@ class SlotsGuardTest(unittest.TestCase):
                     self.assertNotIn("空きを埋める", context)
 
     def test_reply_that_names_the_pull_request_first_passes(self):
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         self.github({"acme/b#2": "OPEN"})
         self.assert_checked(self.stop(), 0)
         replies = (
@@ -283,20 +199,20 @@ class SlotsGuardTest(unittest.TestCase):
                 self.assertEqual(self.stop(last_assistant_message=reply), {})
 
     def test_similar_number_is_not_the_pull_request(self):
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         self.github({"acme/b#2": "OPEN"})
         self.stop()
-        for reply in ("acme/b#21 の次は 9 に着手していいですか？", "acme/a#2 の次は 9 に着手していいですか？"):
+        for reply in ("acme/b#24 の次は 9 に着手していいですか？", "acme/a#2 の次は 9 に着手していいですか？"):
             with self.subTest(reply=reply):
                 self.assertIn(url("acme/b#2"), self.context(self.stop(last_assistant_message=reply)))
 
     def test_continued_turn_does_not_list_pull_requests(self):
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         self.github({"acme/b#2": "OPEN"})
         self.assertEqual(self.stop(stop_hook_active=True, last_assistant_message="9 に着手していいですか？"), {})
 
     def test_pull_request_created_in_a_continued_turn_is_raised_once(self):
-        self.add(user(CALL))
+        self.add(*WORK)
         self.github({"acme/b#2": "OPEN", "acme/b#3": "OPEN"})
         self.assert_checked(self.stop(), 0)
         self.add(*created("acme/b#2"))
@@ -309,7 +225,7 @@ class SlotsGuardTest(unittest.TestCase):
         self.assertEqual(self.stop(last_assistant_message="はい、そうです。"), {})
 
     def test_naming_every_listed_pull_request_passes(self):
-        self.add(user(CALL), *created(*(f"acme/b#{n}" for n in range(1, 13))))
+        self.add(*WORK, *created(*(f"acme/b#{n}" for n in range(1, 13))))
         self.github({f"acme/b#{n}": "OPEN" for n in range(1, 13)})
         context = self.context(self.stop())
         self.assertIn("12 本", context)
@@ -317,12 +233,12 @@ class SlotsGuardTest(unittest.TestCase):
         listed = "、".join(f"b#{n}" for n in range(3, 13))
         self.assertEqual(self.stop(last_assistant_message=f"マージ待ち: {listed}。9 に着手していいですか？"), {})
 
-    def test_final_reply_keeps_answers_without_copying_old_questions(self):
-        self.add(user(CALL))
-        self.assertIn("説明を写し直さずに", self.context(self.stop()))
+    def test_final_reply_does_not_copy_old_questions(self):
+        self.add(*WORK)
+        self.assertIn("前の応答で聞いた問いと返事待ちの一覧は、", self.context(self.stop()))
 
     def test_merged_pull_request_is_not_asked_again(self):
-        self.add(user(CALL), *created("acme/a#1", "acme/b#2"))
+        self.add(*WORK, *created("acme/a#1", "acme/b#2"))
         self.github({"acme/a#1": "MERGED", "acme/b#2": "CLOSED"})
         context = self.context(self.stop())
         self.assertIn("空きを埋める", context)
@@ -335,7 +251,7 @@ class SlotsGuardTest(unittest.TestCase):
 
     def test_github_is_not_asked_when_nothing_new_can_be_listed(self):
         """閉じた PR と、一覧に入りきらない PR が残っていても、ふつうのターンの終わりでは聞かない。"""
-        self.add(user(CALL), *created(*(f"acme/b#{n}" for n in range(1, 13))))
+        self.add(*WORK, *created(*(f"acme/b#{n}" for n in range(1, 13))))
         self.github({"acme/b#1": "CLOSED", **{f"acme/b#{n}": "OPEN" for n in range(2, 13)}})
         self.assert_checked(self.stop(), 0)
         calls = len(self.gh_calls())
@@ -344,17 +260,18 @@ class SlotsGuardTest(unittest.TestCase):
         self.assertEqual(len(self.gh_calls()), calls)
 
     def test_github_failure_lists_pull_requests_as_unverified(self):
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         self.github(None)
         output = self.stop()
         self.assertIn(url("acme/b#2"), self.context(output))
         self.assertIn("確かめられなかった", self.context(output))
-        self.assert_checked(output, 0)
+        # 担当の残りが分からないときは、埋めるよう促さない。
+        self.assertNotIn("空きを埋める", self.context(output))
         (self.bin / "gh").write_text("#!/nonexistent\n", encoding="utf-8")
         self.assertIn(url("acme/b#2"), self.context(self.stop(last_assistant_message="9 に着手していいですか？")))
 
     def test_unreadable_repository_does_not_hide_the_others(self):
-        self.add(user(CALL), *created("acme/a#1", "acme/b#2", "acme/gone#3"))
+        self.add(*WORK, *created("acme/a#1", "acme/b#2", "acme/gone#3"))
         self.github({"acme/a#1": "MERGED", "acme/b#2": "OPEN"})
         context = self.context(self.stop())
         self.assertNotIn(url("acme/a#1"), context)
@@ -362,23 +279,23 @@ class SlotsGuardTest(unittest.TestCase):
         self.assertIn(f"{url('acme/gone#3')}（状態を確かめられなかった）", context)
 
     def test_draft_is_still_open(self):
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         self.github({"acme/b#2": "DRAFT"})
         self.assertIn(f"{url('acme/b#2')}（下書き）", self.context(self.stop()))
 
     def test_only_own_pull_requests_are_listed(self):
         pasted = "\n".join(json.dumps(entry) for entry in created("acme/pasted#1"))
-        self.add(user(CALL), user(f"この記録を見て:\n{pasted}"), result(pasted, "toolu_9"))
+        self.add(*WORK, user(f"この記録を見て:\n{pasted}"), result(pasted, "toolu_9"))
         self.add(*({**entry, "isSidechain": True} for entry in created("acme/side#2")))
         self.add(bash("gh pr view 3 --repo acme/viewed"), result(url("acme/viewed#3")))
         context = self.context(self.stop())
         self.assertIn("空きを埋める", context)
         self.assertNotIn("/pull/", context)
-        self.assertEqual(self.gh_calls(), [])
+        self.assertNotRegex("".join(self.gh_calls()), "pasted|side|viewed")
 
     def test_pull_request_output_is_read_after_the_call(self):
         call, output = created("acme/b#2", command="gh -R acme/b pr create --fill")
-        self.add(user(CALL), call)
+        self.add(*WORK, call)
         self.github({"acme/b#2": "OPEN"})
         self.assertEqual(self.batch(), {})
         self.add(output)
@@ -388,7 +305,7 @@ class SlotsGuardTest(unittest.TestCase):
         call, output = created("acme/b#2")
         output["toolUseResult"] = {"stdout": output["message"]["content"][0]["content"]}
         output["message"]["content"][0]["content"] = "<persisted-output>\nOutput too large"
-        self.add(user(CALL), call, output)
+        self.add(*WORK, call, output)
         self.github({"acme/b#2": "OPEN"})
         self.assertIn(url("acme/b#2"), self.context(self.stop()))
 
@@ -400,7 +317,7 @@ class SlotsGuardTest(unittest.TestCase):
         self.github({"acme/a#1": "MERGED", "acme/b#2": "OPEN"})
         for text in (
             "途中のもの放置してない？",
-            "中途半端なままでPR残してない？",
+            "途中のままの PR って残ってない？",
             "残っているものは？",
             "A の件どうなった？",
         ):
@@ -411,7 +328,7 @@ class SlotsGuardTest(unittest.TestCase):
                 self.assertIn(str(ledger), context)
 
     def test_question_during_the_work_is_answered_at_the_next_batch(self):
-        self.add(user(CALL), *created("acme/b#2"), queued("中途半端なままでPR残してない？"))
+        self.add(*WORK, *created("acme/b#2"), queued("途中のままの PR って残ってない？"))
         self.github({"acme/b#2": "OPEN"})
         output = self.batch()
         self.assertEqual(output["hookSpecificOutput"]["hookEventName"], "PostToolBatch")
@@ -439,7 +356,7 @@ class SlotsGuardTest(unittest.TestCase):
         self.assertEqual(self.batch(), {})
 
     def test_words_about_leftovers_do_not_hide_the_order(self):
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         self.github({"acme/b#2": "OPEN"})
         self.assert_checked(self.stop(), 0)
         self.add(queued("途中で失敗したら教えて"))
@@ -453,29 +370,29 @@ class SlotsGuardTest(unittest.TestCase):
         ledger = Path(self.dir.name) / ".claude/session-state/-work-first.md"
         ledger.parent.mkdir(parents=True)
         ledger.touch()
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assertIn(str(ledger), self.context(self.prompt("残件ある？")))
 
     def test_state_of_the_former_script_is_read_again(self):
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         self.github({"acme/b#2": "OPEN"})
         self.stop()
-        (state,) = Path(self.dir.name).glob("claude-orchestrate-slots-guard-*/s1.json")
-        saved = json.loads(state.read_text(encoding="utf-8"))
-        former = {key: saved[key] for key in ("offset", "calls", "progress", "checked")}
-        state.write_text(json.dumps(former), encoding="utf-8")
+        for state in Path(self.dir.name).glob("claude-session-scope-*/s1.s[cl]o*.json"):
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            saved.popitem()
+            state.write_text(json.dumps(saved), encoding="utf-8")
         self.assertIn(url("acme/b#2"), self.context(self.prompt("途中のもの放置してない？")))
 
     def test_pull_requests_survive_a_rewritten_transcript(self):
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         self.github({"acme/b#2": "OPEN"})
         self.stop()
         self.transcript.write_text("", encoding="utf-8")
-        self.add(user(CALL))
+        self.add(*WORK)
         self.assertIn(url("acme/b#2"), self.context(self.prompt("途中のもの放置してない？")))
 
     def test_other_prompts_are_left_alone(self):
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         prompts = (
             "87 を PR まで",
             "Another Claude session sent a message: 途中で止まりました",
@@ -492,16 +409,212 @@ class SlotsGuardTest(unittest.TestCase):
         self.assertEqual(self.prompt("途中のもの放置してない？"), {})
 
     def test_subagent_batch_is_left_alone(self):
-        self.add(user(CALL), *created("acme/b#2"), queued("途中のもの放置してない？"))
+        self.add(*WORK, *created("acme/b#2"), queued("途中のもの放置してない？"))
         self.assertEqual(self.batch(agent_id="a1"), {})
 
     def test_broken_input_does_not_stop_the_turn(self):
-        self.add(user(CALL), *created("acme/b#2"))
+        self.add(*WORK, *created("acme/b#2"))
         self.assertIn("systemMessage", self.stop(transcript_path=self.dir.name))
         self.assertEqual(self.batch(transcript_path=self.dir.name), {})
         self.assertIn(
             "systemMessage", self.run_hook("UserPromptSubmit", prompt="途中？", transcript_path=self.dir.name)
         )
+
+    def test_idle_slots_without_own_work_are_left_alone(self):
+        """枠が空いているだけでは、頼まれていない作業を探させない。"""
+        self.add(user(CALL))
+        self.assertEqual(self.stop(), {})
+        self.add(user("続けて"))
+        self.assertEqual(self.stop(), {})
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_work_waiting_for_the_user_is_left_alone(self):
+        """担当の残りが、どれも返事・依存・確認を待つだけのターン。"""
+        self.add(*WORK)
+        for notes in (
+            ("PR のマージの承認待ち", "確認待ち", "依存待ち"),
+            ("済んだ", "判断待ち", "計画に分けて手放した"),
+        ):
+            with self.subTest(notes=notes):
+                self.github({task: working(note) for task, note in zip(TASKS, notes)})
+                self.add(user("続けて"))
+                self.assertEqual(self.stop(), {})
+
+    def test_only_own_work_is_named(self):
+        self.add(*WORK)
+        self.github({TASKS[0]: {"state": "CLOSED"}, TASKS[1]: working("確認待ち")})
+        context = self.context(self.stop())
+        self.assertIn(f"1 件ある: {TASKS[2]}（進行中）", context)
+        self.assertNotIn(TASKS[0], context)
+        self.assertNotIn(TASKS[1], context)
+        self.assertIn("ここに無い作業（バックログ、依存の先、ほかのセッションや人の PR と Issue）は、探さず", context)
+
+    def test_running_tracks_cover_the_rest(self):
+        self.add(*WORK)
+        self.github({TASKS[0]: working("確認待ち")})
+        self.assertEqual(self.stop(agents("a", "b")), {})
+        self.assert_checked(self.stop(agents("a")), 1)
+
+    def test_released_issue_is_not_own_work(self):
+        self.add(*WORK)
+        for task in TASKS:
+            self.add(*claimed(task, add="--remove-label"))
+        self.assertEqual(self.stop(), {})
+
+    def test_status_of_another_session_is_not_read(self):
+        self.add(*WORK)
+        self.github({task: working("確認待ち", session="other") for task in TASKS})
+        self.assert_checked(self.stop(), 0)
+
+    def test_ordered_issue_is_own_work(self):
+        """着手の目印を付ける前でも、ユーザーが頼んだ Issue は残りに数える。"""
+        self.add(user(CALL), *answered("どの Issue に着手しますか？", "acme/app#12 に着手", "acme/app#13 に着手"))
+        self.github({"acme/app#12": working(session="none"), "acme/app#13": working(session="none")})
+        context = self.context(self.stop())
+        self.assertIn("acme/app#12（頼まれて、まだ着手していない）", context)
+        self.assertNotIn("acme/app#13", context)
+
+    def test_foreign_pull_request_is_withdrawn(self):
+        """自分の Issue の依存の先にあるだけの、別の作業の PR のマージを勧めて終わるターン。"""
+        self.add(*WORK)
+        self.stop()
+        self.add(*created("acme/app#30"))
+        replies = (
+            "残りは、依存の先の PR です。acme/other#24 をマージしていいですか？",
+            (
+                "acme/app#30 を作りました。\n\n**マージの承認待ち**\n\n| PR | 中身 |\n| --- | --- |\n"
+                "| acme/app#30 | 説明を直す |\n| [other#24](https://github.com/acme/other/pull/24) | 依存の更新 |"
+            ),
+            "acme/app#30 を作りました。acme/other#24 の着手を進めるのがいいかと思います。",
+            "acme/other#24 のマージの承認をお願いします。",
+            "acme/other#24 をマージしてよければ教えてください。",
+            "今できるものが 1 つありました。acme/other#24 のマージです。承認をお願いします。",
+            "acme/other#24 が残っています。着手してよければ返事をください。",
+            "acme/other#24 を進めましょうか？",
+            "acme/other#24 をマージしてもらえれば進められます。",
+            "次は acme/other#24 を直すのがおすすめです。",
+            "acme/app#7 を進めるため、acme/other#24 をマージしていいですか？",
+        )
+        for reply in replies:
+            with self.subTest(reply=reply):
+                context = self.context(self.stop(last_assistant_message=reply))
+                self.assertIn("other#24", context)
+                self.assertIn("取り下げた", context)
+                self.assertNotIn("app#30 を勧めている", context)
+
+    def test_reply_about_own_or_named_work_passes(self):
+        self.add(*WORK, *created("acme/app#30"), user("acme/other#22 も見ておいて"))
+        self.stop()
+        for reply in (
+            "acme/app#30 をマージしていいですか？",
+            "acme/other#22 をマージしていいですか？",
+            # 待っていることの報告と、対象を添えただけの問いは、勧めではない。
+            "acme/app#7 は、依存の先の acme/other#24 が入るのを待っています。",
+            "acme/other#24 が入ったら、acme/app#30 をマージしていいですか？",
+        ):
+            with self.subTest(reply=reply):
+                self.add(user("acme/app#30 と acme/other#22 はどう？"))
+                self.assertNotIn("取り下げた", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_refused_pull_request_is_outside(self):
+        self.add(*WORK, user("acme/other#24 を見て"), user("２４は別の人の作業だからマージしないで"))
+        self.stop()
+        reply = "acme/other#24 をマージしていいですか？"
+        self.assertIn("取り下げた", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_backlog_may_be_proposed_when_the_user_asked_for_it(self):
+        reply = "バックログを読みました。acme/app#40 に着手していいですか？"
+        for asked, outside in ((user("87 はどう？"), True), (user("バックログを全部回して"), False)):
+            with self.subTest(outside=outside):
+                self.add(*WORK, asked)
+                self.stop(stop_hook_active=True)
+                self.assertEqual("取り下げた" in self.context(self.stop(last_assistant_message=reply)), outside)
+
+    def test_sub_issue_of_own_work_is_own(self):
+        self.add(*WORK)
+        self.stop()
+        self.github({"acme/app#50": working(parent=TASKS[0])})
+        reply = "次は acme/app#50 に着手していいですか？"
+        self.assertNotIn("取り下げた", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_unanswered_proposal_is_not_repeated(self):
+        """自分で立てた Issue の着手を、返事が来るまで毎回の応答に書くセッション。"""
+        self.add(*WORK, *opened("acme/app#12"))
+        self.stop()
+        reply = (
+            "終わりました。\n\n**ほかの返事待ち**\n- acme/app#12 の着手。進めるなら「12 を PR まで」と書いてください。"
+        )
+        for _ in range(2):
+            self.add(user("ありがとう"))
+            self.assertEqual(self.stop(last_assistant_message=reply), {})
+        context = self.context(self.stop(last_assistant_message=reply))
+        self.assertIn("返事の無い勧めをまた並べている: acme/app#12", context)
+        # 差し込んで続けたターンの後も、ユーザーが触れるまでは並べさせない。
+        self.assertEqual(self.stop(stop_hook_active=True, last_assistant_message="終わりました。"), {})
+        self.assertIn("acme/app#12", self.context(self.stop(last_assistant_message=reply)))
+        for text in ("12 はどんな作業？", "残りは何がある？"):
+            with self.subTest(text=text):
+                self.add(user(text))
+                self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_declined_proposal_is_not_repeated(self):
+        self.add(*WORK, *created("acme/b#2"))
+        self.github({"acme/b#2": "OPEN"})
+        self.stop()
+        reply = "acme/b#2 をマージしていいですか？"
+        self.add(
+            tool("mcp__ccd_turn__wrap_up", {"ask": reply, "actions": [{"label": "2 をマージ"}, {"label": "まだ待つ"}]})
+        )
+        self.assertEqual(self.stop(last_assistant_message=reply), {})
+        self.add(user("まだ待つ"))
+        self.assertIn("並べている: acme/b#2", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_silenced_pull_request_is_not_listed_before_a_new_start(self):
+        """何度も挙げて返事の無い PR を、新しい着手のたびに並べさせない。"""
+        self.add(*WORK, *created("acme/b#2"))
+        self.github({"acme/b#2": "OPEN"})
+        self.stop()
+        for _ in range(3):
+            self.stop(last_assistant_message="acme/b#2 をマージしていいですか？")
+        reply = "acme/app#7 の残りに着手していいですか？acme/b#2 をマージしていいですか？"
+        context = self.context(self.stop(last_assistant_message=reply))
+        self.assertNotIn(url("acme/b#2"), context)
+
+    def test_waiting_for_the_go_ahead_is_not_pushed(self):
+        """着手の確認を聞いて答えを待つターンに、それを今出すよう促さない。"""
+        call = CALL.replace("作業を続けて", "acme/app#12 と acme/app#13 を進めて")
+        self.github({f"acme/app#{n}": {"state": "OPEN"} for n in (12, 13)})
+        self.add(user(call))
+        reply = "acme/app#12 と acme/app#13 に着手していいですか？"
+        self.assertEqual(self.stop(last_assistant_message=reply), {})
+        self.add(user("今日はここまで。止めて"))
+        self.assertEqual(self.stop(last_assistant_message="止めました。"), {})
+        self.add(user("acme/app#12 は後で"))
+        self.assertNotIn("acme/app#12", self.context(self.stop(last_assistant_message="分かりました。")))
+
+    def test_proposal_may_be_repeated_once_after_the_user_resumes(self):
+        self.add(*WORK, *opened("acme/app#12"))
+        self.stop()
+        reply = "acme/app#12 に着手していいですか？"
+        self.add(user("説明を直して"))
+        for _ in range(2):
+            self.stop(last_assistant_message=reply)
+        self.assertIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+        self.add(user("続けて"))
+        self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+        # subagent の報告で始まるターンが続いても、促された 1 回を使い回さない。
+        self.stop(last_assistant_message=reply)
+        self.assertIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_broken_records_are_skipped(self):
+        with self.transcript.open("a", encoding="utf-8") as f:
+            f.write('{"type":"user","origin":{"kind":"human"},"message":\n')
+            f.write('["tool_use", "gh pr create", "human"]\n')
+            f.write(
+                '{"type":"assistant","message":{"content":[null,{"type":"tool_use","name":"Bash","input":null}]},"x":"gh "}\n'
+            )
+        self.add(*WORK)
+        self.assert_checked(self.stop(), 0)
 
 
 if __name__ == "__main__":

@@ -228,6 +228,16 @@
             "command": "$HOME/.claude/hooks/guard-branch-base.sh"
           }
         ]
+      },
+      {
+        "matcher": "Bash|AskUserQuestion|mcp__ccd_turn__wrap_up",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f $HOME/.claude/hooks/orchestrate-scope-guard.py ] || python3 $HOME/.claude/hooks/orchestrate-scope-guard.py",
+            "timeout": 20
+          }
+        ]
       }
     ],
     "PostToolUse": [],
