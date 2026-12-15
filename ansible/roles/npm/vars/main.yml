@@ -1,0 +1,9 @@
+---
+# ここからキーを外しても、配置済みの ~/.npmrc の行は残る。やめる設定は手で消す。
+npm_settings:
+  audit: "true"
+  audit-level: high
+  engine-strict: "true"
+  ignore-scripts: "true"
+  min-release-age: "7"
+  save-exact: "true"
