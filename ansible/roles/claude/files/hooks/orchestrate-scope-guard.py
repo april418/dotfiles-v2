@@ -73,9 +73,7 @@ def check_writes(calls, scope):
     ss.load_parents([r for c in writes for r in ss.complete(scope, c["refs"], c["cwd"], mine=False)])
     for call in writes:
         closing = (call["group"] in ("pr", "issue") and call["sub"] in ("merge", "close")) or call.get("merge")
-        refused = [
-            r for r in ss.complete(scope, call["refs"], call["cwd"], mine=False) if ss.known(r, scope["refused"])
-        ]
+        refused = [r for r in ss.complete(scope, call["refs"], call["cwd"], mine=False) if ss.known(r, scope["banned"])]
         if closing and refused:
             return REFUSED.format(refs="、".join(refused))
         outside = ss.outside(scope, call["refs"], call["cwd"], writing=True)

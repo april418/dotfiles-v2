@@ -17,6 +17,7 @@ PR と Issue は「owner/repo#番号」で持つ。番号だけの言い方は�
 """
 
 import argparse
+import collections
 import functools
 import glob
 import importlib.util
@@ -50,12 +51,12 @@ REF = re.compile(
     rf"|(?<![A-Za-z0-9_./-])(?:(?P<o>[A-Za-z0-9-]+)/)?(?P<r>{NAME})#(?P<n>\d+)"
     r"|(?<![A-Za-z0-9_&/])#(?P<b>\d+)"
 )
-# 「87 を PR まで」の 87。数（「2 本」「5 から 21 に変えて」）、日付、時刻、バージョンの一部は除く。
+# 「87 を PR まで」の 87。数（「2 本」「5 から 24 に変えて」）、日付、時刻、バージョンの一部は除く。
 BARE = re.compile(
     r"(?:(?<![A-Za-z0-9_.#/:@~-])|(?<=PR)|(?<=Issue))(\d{1,6})(?![A-Za-z0-9_%:/.-])"
     r"(?!\s*(?:本|件|つ|個|点|回|分|秒|時|日|月|年|週|人|台|行|字|か所|箇所|ヶ所|割|倍|円|列|章|節|番目|種|通り|ページ|以|未満|位|度|から|に(?:変|増|減|上げ|下げ|し[てた]|する)))"
 )
-# 応答の中の「PR 21」。応答には数が多く出るので、番号だけでは読まない。
+# 応答の中の「PR 24」。応答には数が多く出るので、番号だけでは読まない。
 NUMBERED = re.compile(r"(?:PR|Issue) ?(\d{1,6})(?![A-Za-z0-9_.-])")
 # gh の create は作ったものの URL だけを行の終わりに出す。案内や JSON の中の URL は行の途中にある。
 CREATED_URL = re.compile(
@@ -65,27 +66,53 @@ CREATED_URL = re.compile(
 
 # 名指しが、頼むのではなく止めるものであるときの言い方。
 PROHIBIT = re.compile(
-    r"[うくぐすつぶむるん]な(?=$|[。！!、,\s」]|よ)|ないで|しない(?=$|[。！!、,\s」]|方針|こと|よう)|なくて(?:い|よ)"
+    r"[うくぐすつぶむるん]な(?=$|[。！!、,\s」]|よ)|ないで|しない(?=$|[。！!、,\s」]|方針|こと|よう)|なくて(?:も)?(?:いい|よい|[いよ])"
     r"|やめ(?:て|ろ|と|る(?!か))|待って(?!から|い|る)|後回し|(?:後|あと)で(?=$|[。！!、,\s」]|いい|やる)"
     r"|関係(?:の)?[な無][いく]|不要|[い要]らない|対象外"
 )
 TAIL = r"(?:だ|です|でしょ|から|ので|よ|ね|な|ください|くれ|って|[。！!\s」])*$"
-PROHIBITED = re.compile(rf"(?:{PROHIBIT.pattern}){TAIL}")
-REQUESTED = re.compile(
-    r"(?:(?<!やめ)(?<!待っ)[てで](?:ください|くれ|ほしい|おいて|いい|よい)?|しろ|せよ|いい|OK|お願い(?:します)?|頼む|まで|マージ|着手)"
-    + TAIL
+PROHIBITED = re.compile(
+    rf"(?:{PROHIBIT.pattern}|禁止|(?:いけ|なら)ない|だめ|ダメ|保留|見送り?|ストップ|止めて(?!い)){TAIL}"
 )
+# 作業をしないのがなぜかだけを言って、止める言い方。頼む言い方が同じ部分にあれば、そちらを採る。
+NOT_YOURS = re.compile(
+    r"担当(?:じゃ|では)ない|担当外|頼(?:んで|まれて)(?:い)?ない|(?:別|ほか|他)の?(?:セッション|人|担当)|(?:俺|私|わたし|僕|自分|こっち|こちら)[がで]"
+)
+REQUESTED = re.compile(
+    r"(?:(?<!やめ)(?<!待っ)(?<!止め)(?<![さて])(?<!され)(?<!なっ)(?<!あっ)(?<!とし)(?:て|(?<=[んい])で)(?:ください|くれ|ほしい|おいて|いい|よい)?"
+    r"|しろ|せよ|やれ|(?<!や)[めけせれげべえ]ろ|(?<!でも)(?<!もう)いい|OK|お願い(?:します)?|頼む|よろしく|まで|先に|したい|しよう|ましょう"
+    r"|(?:承認|許可)(?:する|します)?|(?:マージ|着手|クローズ|対応|修正|レビュー|実装|対処|再開|続き)で?)" + TAIL
+)
+# 「24 を直す」のような言い切り。「24 は俺が直す」は頼みではない。
+DECLARED = re.compile(
+    r"(?:(?:マージ|着手|クローズ|対応|修正|レビュー|実装|更新|再開|追加|削除)する"
+    r"|直す|進める|やる|閉じる|作る|始める|出す|続ける|片付ける)[。！!\s」]*$"
+)
+# 読むだけの頼み。書き換えることは頼んでいない。
+LOOK = re.compile(rf"(?:見(?:せ)?|教え|調べ|確認し|確かめ|説明し|読ん)[てで]{TAIL}")
+WHY = re.compile(r"なんで(?!も)|なぜ|どうして(?!も)")
+CLOSING = re.compile("マージ|merge|クローズ|close|閉じ", re.IGNORECASE)
+# 発言を、頼みや禁止が 1 つずつ入る部分に分ける所。
+BREAK = re.compile(
+    r"[、,]|(?<=[よねて])\s+(?!いい|よい|くだ|ほし)|(?<=やめて)|(?<=ないで)(?!くれ|くださ|もらえ|いただけ|ほし|おい|[ねよ])|(?<=[るすん]な)(?![らのど])"
+    r"|(?:(?<=て)|(?<=てから))(?=\s*(?:(?:[A-Za-z0-9_./-]*#|PR ?|Issue ?)?\d|https?://))"
+)
+# 動詞の前に付く、理由や条件の節の終わり。
+CLAUSE = re.compile("から|ので|たら|なら|れば|前に|後に")
+# 番号だけでも、対象だと分かる言い方。
+ACTED = re.compile(r"\s*[をはも]?\s*(?:マージ|クローズ|閉じ|直|進め|着手|やって|見て|PR ?まで)")
 # 「30 をマージしてブランチは消さないで」の前半のような、止める言い方の前にある頼み。
 DONE_FIRST = re.compile(r"(?:マージ|着手|クローズ|閉じ|直し|進め)(?:し)?て(?=.+[はをも])")
 # 問いの形をした頼み。
 ASKED_TO = re.compile(r"くれ(?:る|ない|ます|ません)|もらえ|いただけ|お願いでき")
 # 番号を書かずに、直前の問いが並べたものを選ぶ言い方。「D, A, B をやって」のような記号の答えも入る。
 PICK = re.compile(
-    r"\d+\s*(?:本|件|つ|点|個)|両方|全部|すべて|全て|どっちも|どちらも|^\s*(?:はい|OK|お願い|それで)|[A-Z]\d?"
+    r"\d+\s*(?:本|件|つ|点|個)|両方|全部|すべて|全て|どっちも|どちらも|[A-Z]\d?"
+    r"|^\s*(?:はい|うん|ええ|OK|お願い|おねがい|それで|いいよ|いいです|どうぞ|頼む|頼みます|やって|着手して|マージして)"
 )
 # 選ぶ言葉だけでできた発言。「テストを 3 件足して」のように、ほかの頼みに数や「全部」が混ざったものは選んだことにならない。
 PICK_ONLY = re.compile(
-    r"(?:\d+\s*(?:本|件|つ|点|個)|[A-Z]\d?(?![A-Za-z])|両方|全部|すべて|全て|どっちも|どちらも|はい|OK|お願い(?:します)?|それ|その|これ|で"
+    r"(?:\d+\s*(?:本|件|つ|点|個)|[A-Z]\d?(?![A-Za-z])|両方|全部|すべて|全て|どっちも|どちらも|はい|うん|ええ|どうぞ|OK|お願い(?:します)?|おねがい(?:します)?|頼(?:む|みます)|PR ?まで|それ|その|これ|で"
     r"|いい(?:です)?|よろしく|了解|順に|まとめて|マージ|着手|クローズ|閉じ|進め|やっ|する|して?|て|る|ください|と|も|を|は|よ|ね|[\s、,・。！!])+"
 )
 # 選択肢のうち、選んでも対象を頼んだことにならないもの。Issue の題にも同じ語が出るので、文末で見る。
@@ -233,7 +260,8 @@ def mentions(text, context="", bare=True):
 
 # 対象ではなく、待つ先や比べる相手として挙げた番号に続く言い方。
 REFERENCE = re.compile(
-    r"[」』)\s]*(?:の(?:後|あと|前に|次に|完了|マージ(?:後|の後|のあと|を?待|が|まで))|より(?:先|後|前)|に(?:依存|続い|合わせ|倣|積)"
+    r"[」』)\s]*(?:の(?:後|あと|前に|次に|完了|マージ(?:後|の後|のあと|を?待|が|まで(?:待|は|に)))|より(?:先|後|前)|に(?:依存|続い|合わせ|倣|積|は?関係)"
+    r"|以外|じゃなく|ではなく|を参考|みたい|のよう(?:に|な)|に書いて|のブランチから|の上に|はそのまま|[はを]?(?:無視|スルー)|は?置いと|に(?:は)?触(?:れ|ら)ず"
     r"|が(?:入|済|終|通|出た|閉じ[たられ]|マージ(?:さ|済|し|でき(?:たら|次第)))|を?待|をベース|と(?:同じ|重な|衝突|競合)|次第)"
 )
 JOIN = re.compile(r"(?:[\s、,・&/+とや]|および|及び|PR|Issue)*")
@@ -306,43 +334,116 @@ def without_quotes(text, context):
     return "\n".join(rest or lines)
 
 
-def read_request(text, context):
-    """発言が (頼んだもの, 触れただけのもの, 止めたもの)。
+def acted_on(part, context):
+    """部分の中の動詞が掛かる対象。動詞は文の終わりに来るので、最後のものと、それに「と」や「、」で並べたもの。
 
-    「21 はマージするな、22 はマージして」は、読点と、止める言い方の後ろで分ける。待つ先や比べる相手として挙げたもの、
-    尋ねただけのもの、頼んだのか止めたのか決まらないものは、触れただけにする。
+    「app#24 の項目 1 と 2 を進めて」の 1 と 2 のような数は、番号だと分かる書き方のものがあれば対象にしない。
+    """
+    found = meant(part, mentions(part, context))
+    groups = []
+    for m in found:
+        if groups and JOIN.fullmatch(re.sub(r"^\s*も", "", part[groups[-1][-1][1] : m[0]])):
+            groups[-1].append(m)
+        else:
+            groups.append([m])
+    sure = {m[0] for m in mentions(part, context, "known")}
+    clear = [g for g in groups if any(m[0] in sure or ACTED.match(part, m[1]) for m in g)]
+    return flat((clear or groups or [[]])[-1])
+
+
+def is_closing(part, context):
+    """部分の終わりの動詞が、マージかクローズか。"""
+    rest = part[max([end for _, end, _ in mentions(part, context)], default=0) :]
+    return bool(CLOSING.search(([c for c in CLAUSE.split(rest) if c.strip()] or [""])[-1]))
+
+
+def is_bare_list(part, context):
+    """対象を並べただけで、何をするかを書いていない部分か。"""
+    for start, end, _ in reversed(mentions(part, context)):
+        # URL の後ろの「/files」は対象の一部
+        part = part[:start] + re.sub(r"^[/?#][\w/?#=&-]*", "", part[end:])
+    return bool(re.fullmatch(r"(?:[\s、,・&/+とやをはもの。！!]|および|及び|PR|Issue|まず|次に|先に|それから)*", part))
+
+
+def is_item(part, refs, context):
+    """「24 の 2 番目の項目はやらないで」のように、止めたのが対象の一部だけか。"""
+    ends = [end for _, end, found in mentions(part, context) if set(found) & set(refs)]
+    return bool(ends) and bool(re.match(r"\s*の(?!\s*(?:着手|件|PR|Issue|作業|対応))", part[ends[-1] :]))
+
+
+# banned は、止めた操作がマージとクローズのもの。closing は、頼んだ操作がマージとクローズのもの。
+Request = collections.namedtuple("Request", "granted asked refused banned closing")
+
+
+def read_request(text, context):
+    """発言が頼んだもの、触れただけのもの、止めたもの。
+
+    部分ごとに、頼む言い方が掛かる対象だけを頼んだものにする。待つ先や比べる相手として挙げたもの、尋ねただけのもの、
+    読むよう言っただけのもの、頼んだのか止めたのか決まらないものは、触れただけにする。
     """
     text = without_quotes(unicodedata.normalize("NFKC", text), context)
-    granted, asked, refused = [], [], []
+    out = Request([], [], [], [], [])
+    # listed は並べただけの対象、loose は何をするか決まらなかった対象、last は直前に頼むか止めるかした対象
+    listed, loose, last, partial = [], [], [], False
+
+    def allow(refs, part):
+        out.granted.extend(refs)
+        if is_closing(part, context):
+            out.closing.extend(refs)
+
     for sentence in sentences(normal(text)):
         every = flat(mentions(sentence, context))
-        if not every:
-            continue
-        asked += [r for r in every if r not in direct_refs(sentence, context)]
         question = re.search(r"[？?]\s*$", sentence)
-        if question and not ASKED_TO.search(sentence):
-            asked += every
+        out.asked.extend(every)
+        if (question and not ASKED_TO.search(sentence)) or WHY.search(sentence):
+            listed, loose, last = [], [], []
             continue
-        held = []
-        unclear = False
-        for part in re.split(r"[、,]|(?<=やめて)|(?<=ないで)|(?<=[るすん]な)(?![らのど])", sentence):
-            held += [r for r in direct_refs(part, context) if r not in asked]
-            if question or (REQUESTED.search(part) and not PROHIBITED.search(part)):
-                granted += held
-            elif PROHIBITED.search(part):
-                if DONE_FIRST.search(part):
-                    granted += held
-                else:
-                    refused += held
+        # 前の文の対象を受けるのは、それが 1 つだけのとき。
+        if every or len(loose) > 1:
+            loose = []
+        pointed = False
+        for part in filter(str.strip, BREAK.split(without_notes(sentence))):
+            own = acted_on(part, context)
+            refs = [*listed, *(own or loose)]
+            stopped = PROHIBITED.search(part) or re.search("ないで(?:くれ|もらえ|いただけ)", part)
+            foreign = NOT_YOURS.search(part)
+            wanted = (
+                REQUESTED.search(part)
+                or (DECLARED.search(part) and not foreign)
+                or (question and ASKED_TO.search(part))
+            )
+            if LOOK.search(part):
+                listed, loose, last, partial = [], [], refs, True
+            elif wanted and not stopped:
+                # 「マージはしないで PR まで」や「24 を見て、直して」の後半は、前の部分の対象を受ける。
+                refs = refs or (last if partial else [])
+                pointed = not refs
+                allow(refs, part)
+                listed, loose, last = [], [], refs
+            elif stopped or foreign:
+                first = DONE_FIRST.search(part)
+                partial = bool(CLOSING.search(part) or re.search("下書き|draft|rebase|squash", part, re.IGNORECASE))
+                if first and refs:
+                    allow(refs, part[: first.end()])
+                    out.banned.extend(refs if CLOSING.search(part, first.end()) else [])
+                elif CLOSING.search(part):
+                    out.banned.extend(refs or last)
+                    out.refused.extend(refs)
+                elif not is_item(part, refs, context):
+                    out.refused.extend(refs)
+                listed, loose, last = [], [], refs or last
+            elif own and is_bare_list(part, context):
+                listed = [*listed, *own]
             else:
-                unclear = unclear or bool(PROHIBIT.search(part))
-                continue
-            held = []
-        if unclear:
-            asked += held
-        else:
-            granted += held
-    return tuple(list(dict.fromkeys(refs)) for refs in (granted, asked, refused))
+                loose = own or loose
+        # 「PR 87 と 88」のような対象だけの発言と、「これやって」の後ろに並べた対象
+        out.granted.extend(listed if pointed or (every and is_bare_list(sentence, context)) else [])
+        loose = loose or listed
+        listed = []
+    named = [*out.granted, *out.refused]
+    return Request(*(list(dict.fromkeys(refs)) for refs in out))._replace(
+        asked=[r for r in dict.fromkeys(out.asked) if r not in named]
+    )
 
 
 # ---- コマンドの読み方 ----
@@ -603,12 +704,14 @@ def new_scope():
         "issues": [],
         # 着手の目印を付けた Issue と、今も付けているか
         "claimed": {},
-        # ユーザーが名指しで頼んだもの、そのうち着手を頼んだもの、触れただけのもの、まとめて選んだもの、止めたもの
+        # ユーザーが名指しで頼んだもの、そのうち着手を頼んだもの、触れただけのもの、まとめて選んだもの、止めたもの、
+        # マージとクローズを止めたもの
         "named": [],
         "ordered": [],
         "asked": [],
         "picked": [],
         "refused": [],
+        "banned": [],
         # 断られた問いの「動詞 対象」
         "declined": [],
         # ユーザーが番号だけで挙げ、リポジトリを推測で補った番号。中身は guess が決める
@@ -732,7 +835,7 @@ def complete(scope, refs, cwd, mine=True):
 def guess(scope, refs, text):
     """リポジトリを書かずに挙げた番号を覚える。[発言の番号, マージとクローズにも使えるか]。
 
-    戻せない操作には、番号だと分かる書き方（「#21」「PR 21」「21 をマージ」）をしたものだけを使う。
+    戻せない操作には、番号だと分かる書き方（「#24」「PR 24」「24 をマージ」）をしたものだけを使う。
     """
     text = normal(text)
     plain_numbers = re.findall(r"(?:#|PR ?|Issue ?)(\d+)|(\d+) ?(?:を|は|も)? ?(?:マージ|クローズ|閉じ)", text)
@@ -748,8 +851,10 @@ def decline(scope, pairs, cwd):
     scope["declined"] = list(dict.fromkeys([*scope["declined"], *keys]))
 
 
-def grant(scope, refs, order):
+def grant(scope, refs, order, closing=()):
+    """頼まれたものを覚える。マージとクローズの禁止は、それを頼まれたもの（closing）だけ解く。"""
     drop_refs(scope, "refused", refs)
+    drop_refs(scope, "banned", closing)
     scope["declined"] = [d for d in scope["declined"] if not known(d.split(" ", 1)[1], refs)]
     add_refs(scope, "named", refs)
     if order:
@@ -757,9 +862,10 @@ def grant(scope, refs, order):
 
 
 def refuse(scope, refs):
-    for key in ("named", "ordered", "picked"):
+    for key in ("named", "ordered", "picked", "asked"):
         drop_refs(scope, key, refs)
     add_refs(scope, "refused", refs)
+    add_refs(scope, "banned", refs)
 
 
 def mention(scope, refs):
@@ -771,11 +877,12 @@ def hear(scope, text, cwd):
     """ユーザーの発言を 1 つ読む。"""
     text = unicodedata.normalize("NFKC", own_words(text))
     context = scope["reply"] + "\n" + scope["ask"]
-    granted, asked, refused = read_request(text, context)
-    guess(scope, granted, text)
-    granted, asked, refused = (complete(scope, refs, cwd) for refs in (granted, asked, refused))
+    request = read_request(text, context)
+    guess(scope, request.granted, text)
+    granted, asked, refused, banned, closing = (complete(scope, refs, cwd) for refs in request)
     refuse(scope, refused)
-    grant(scope, granted, ORDER.search(text))
+    grant(scope, granted, ORDER.search(text), closing)
+    add_refs(scope, "banned", [r for r in banned if r not in closing])
     mention(scope, asked)
     if not granted and not asked and not refused:
         offered = [*scope["offered"], *reply_proposals(scope["reply"])]
@@ -785,14 +892,17 @@ def hear(scope, text, cwd):
         elif PICK_ONLY.fullmatch(text.strip()) and PICK.search(text):
             groups = [[r for _, refs in offered for r in refs], *(refs for _, refs in scope["last_offered"])]
             groups = [list(dict.fromkeys(g)) for g in (*groups, direct_refs(scope["reply"], "", False))]
-            # 「6 件を閉じる」のように数を言ったら、その数に合う組だけを選んだとみなす。
-            count = re.search(r"(\d+)\s*(?:本|件|つ|点|個)", text)
+            # 「両方」は 2 つのこと。「6 件を閉じる」のように数を言ったら、その数に合う組だけを選んだとみなす。
+            count = re.search(r"(\d+)\s*(?:本|件|つ|点|個)", re.sub("両方|どっちも|どちらも", "2 つ", text))
             picked = next((g for g in groups if len(g) == int(count.group(1))), []) if count else groups[0]
             guess(scope, picked, " ".join(picked))
             granted = complete(scope, picked, cwd)
+            closing = {r for verb, refs in (*offered, *scope["last_offered"]) if CLOSING.search(verb) for r in refs}
+            drop_refs(scope, "banned", complete(scope, [r for r in picked if r in closing], cwd))
+            drop_refs(scope, "refused", granted)
             add_refs(scope, "picked", granted)
     scope["offered"] = []
-    if PROHIBIT.search(text) and re.search("バックログ|勝手|指示", text):
+    if PROHIBIT.search(text) and re.search("バックログ|勝手|指示|余計|頼(?:んで|まれて)(?:い)?ない", text):
         scope["backlog"] = False
     elif BACKLOG.search(text):
         scope["backlog"] = True
@@ -832,9 +942,12 @@ def hear_answers(scope, result, cwd):
                 rest = rest.replace(label, " ", 1)
         rest = rest.strip(" ,、\n")
         core = " ".join(s for s in sentences(question) if QUESTION.search(s)) or str(question)
-        subject = direct_refs(core, str(question), "known") or direct_refs(str(question), "", "known")
+        subject = direct_refs(core, str(question), "known")
+        # 問いの前置きだけに対象があるなら、1 つのときだけそれを指す。いくつもあれば、どれを進めるのか決まらない。
+        before = [] if subject else direct_refs(str(question), "", "known")
+        subject = subject or (before if len(before) == 1 else [])
         verbs = asked_verbs(core) or verbs_in(" ".join(rows))
-        granted, asked, refused, turned = [], [], [], []
+        granted, asked, refused, turned, banned, closing = [], [], [], [], [], []
         for label in chosen:
             refs = direct_refs(label, question)
             # 「3 つとも進める」は、問いの全体が並べたものを指す。
@@ -845,21 +958,33 @@ def hear_answers(scope, result, cwd):
                 turned += subject
             else:
                 # 説明には依存の先も書くので、問いと選択肢のどちらにも番号が無いときだけ見る。
-                granted += refs or every or subject or direct_refs(rows[label], "", "known")
+                own = verbs_in(label)
+                # 「24 の上に積む」のように動詞の掛からない番号は、問いの対象をどう進めるかの説明である。
+                picked = refs if own or not subject or set(refs) & set(subject) else []
+                asked += [r for r in refs if r not in picked]
+                picked = picked or every or subject or direct_refs(rows[label], "", "known")
+                granted += picked
+                asked += [] if picked else before
+                closing += picked if CLOSING.search(" ".join(own or verbs)) else []
         if rest:
             more = read_request(rest, "\n".join([str(question), *rows, *rows.values()]))
-            granted, asked, refused = ([*a, *b] for a, b in zip((granted, asked, refused), more))
+            granted, asked, refused, banned, closing = (
+                [*a, *b] for a, b in zip((granted, asked, refused, banned, closing), more)
+            )
             if not chosen and not granted and not asked and not refused:
                 if len(rest) <= 20 and DECLINE.search(rest):
                     turned += subject
                 elif PICK_ONLY.fullmatch(rest):
                     granted += subject or (direct_refs("\n".join(rows)) if PICK.search(rest) else [])
+                    closing += granted if CLOSING.search(" ".join(verbs)) else []
         refuse(scope, complete(scope, refused, cwd))
         decline(scope, [(verb, turned) for verb in verbs], cwd)
         mention(scope, complete(scope, asked, cwd))
         guess(scope, granted, f"{question}\n{answer}")
         granted = complete(scope, granted, cwd)
-        grant(scope, granted, ORDER.search(str(answer) + str(question)))
+        closing = complete(scope, closing, cwd)
+        grant(scope, granted, ORDER.search(str(answer) + str(question)), closing)
+        add_refs(scope, "banned", [r for r in complete(scope, banned, cwd) if r not in closing])
         latest += granted
     scope["offered"] = []
     scope["paused"] = scope["paused"] and not latest
@@ -994,7 +1119,7 @@ def read_scope(session_id, transcript):
     with open(transcript, "rb") as f:
         if f.seek(0, os.SEEK_END) < scope["offset"]:
             # 短くなったなら書き直されているので、頭から読み直す。作ったものは、残った行に無くても担当のままである。
-            kept = {key: scope[key] for key in ("prs", "issues", "claimed", "named", "asked", "refused")}
+            kept = {key: scope[key] for key in ("prs", "issues", "claimed", "named", "asked", "refused", "banned")}
             scope = {**new_scope(), **kept}
         f.seek(scope["offset"])
         for raw in f:
@@ -1069,7 +1194,7 @@ def verbs_in(text):
 
 
 def asked_verbs(sentence):
-    """問いの文が聞いている動詞。「#21 のマージを待つ間に、どう直しますか？」の前半は、聞いていることではない。"""
+    """問いの文が聞いている動詞。「#24 のマージを待つ間に、どう直しますか？」の前半は、聞いていることではない。"""
     return verbs_in(re.split("[、,]", sentence)[-1] if QUESTION.search(sentence) else sentence)
 
 
@@ -1113,7 +1238,7 @@ def question_proposals(question, labels):
         return [(verb, refs) for verb, refs in found if refs]
     found = [p for s, before in asked for p in proposals_in(s, before, "known")] + [p for p in found if p[1]]
     if not verbs and not found:
-        # 「#21 をどうしますか？」に「マージする」の選択肢
+        # 「#24 をどうしますか？」に「マージする」の選択肢
         refs = [r for s, _ in asked for r in direct_refs(s, "", "known")]
         found = [(v, refs) for label in labels if not DECLINE.search(label) for v in verbs_in(label) if refs]
     return found

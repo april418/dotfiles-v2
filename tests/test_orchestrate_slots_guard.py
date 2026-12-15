@@ -202,7 +202,7 @@ class SlotsGuardTest(HookTest):
         self.add(*WORK, *created("acme/b#2"))
         self.github({"acme/b#2": "OPEN"})
         self.stop()
-        for reply in ("acme/b#21 の次は 9 に着手していいですか？", "acme/a#2 の次は 9 に着手していいですか？"):
+        for reply in ("acme/b#24 の次は 9 に着手していいですか？", "acme/a#2 の次は 9 に着手していいですか？"):
             with self.subTest(reply=reply):
                 self.assertIn(url("acme/b#2"), self.context(self.stop(last_assistant_message=reply)))
 
@@ -235,7 +235,7 @@ class SlotsGuardTest(HookTest):
 
     def test_final_reply_does_not_copy_old_questions(self):
         self.add(*WORK)
-        self.assertIn("返事待ちの一覧は、ユーザーが残りや状況を聞いていない限り、写さない", self.context(self.stop()))
+        self.assertIn("前の応答で聞いた問いと返事待ちの一覧は、", self.context(self.stop()))
 
     def test_merged_pull_request_is_not_asked_again(self):
         self.add(*WORK, *created("acme/a#1", "acme/b#2"))
@@ -317,7 +317,7 @@ class SlotsGuardTest(HookTest):
         self.github({"acme/a#1": "MERGED", "acme/b#2": "OPEN"})
         for text in (
             "途中のもの放置してない？",
-            "中途半端なままでPR残してない？",
+            "途中のままの PR って残ってない？",
             "残っているものは？",
             "A の件どうなった？",
         ):
@@ -328,7 +328,7 @@ class SlotsGuardTest(HookTest):
                 self.assertIn(str(ledger), context)
 
     def test_question_during_the_work_is_answered_at_the_next_batch(self):
-        self.add(*WORK, *created("acme/b#2"), queued("中途半端なままでPR残してない？"))
+        self.add(*WORK, *created("acme/b#2"), queued("途中のままの PR って残ってない？"))
         self.github({"acme/b#2": "OPEN"})
         output = self.batch()
         self.assertEqual(output["hookSpecificOutput"]["hookEventName"], "PostToolBatch")
@@ -480,25 +480,25 @@ class SlotsGuardTest(HookTest):
         self.stop()
         self.add(*created("acme/app#30"))
         replies = (
-            "残りは、依存の先の PR です。acme/other#21 をマージしていいですか？",
+            "残りは、依存の先の PR です。acme/other#24 をマージしていいですか？",
             (
                 "acme/app#30 を作りました。\n\n**マージの承認待ち**\n\n| PR | 中身 |\n| --- | --- |\n"
-                "| acme/app#30 | 説明を直す |\n| [other#21](https://github.com/acme/other/pull/21) | 依存の更新 |"
+                "| acme/app#30 | 説明を直す |\n| [other#24](https://github.com/acme/other/pull/24) | 依存の更新 |"
             ),
-            "acme/app#30 を作りました。acme/other#21 の着手を進めるのがいいかと思います。",
-            "acme/other#21 のマージの承認をお願いします。",
-            "acme/other#21 をマージしてよければ教えてください。",
-            "今できるものが 1 つありました。acme/other#21 のマージです。承認をお願いします。",
-            "acme/other#21 が残っています。着手してよければ返事をください。",
-            "acme/other#21 を進めましょうか？",
-            "acme/other#21 をマージしてもらえれば進められます。",
-            "次は acme/other#21 を直すのがおすすめです。",
-            "acme/app#7 を進めるため、acme/other#21 をマージしていいですか？",
+            "acme/app#30 を作りました。acme/other#24 の着手を進めるのがいいかと思います。",
+            "acme/other#24 のマージの承認をお願いします。",
+            "acme/other#24 をマージしてよければ教えてください。",
+            "今できるものが 1 つありました。acme/other#24 のマージです。承認をお願いします。",
+            "acme/other#24 が残っています。着手してよければ返事をください。",
+            "acme/other#24 を進めましょうか？",
+            "acme/other#24 をマージしてもらえれば進められます。",
+            "次は acme/other#24 を直すのがおすすめです。",
+            "acme/app#7 を進めるため、acme/other#24 をマージしていいですか？",
         )
         for reply in replies:
             with self.subTest(reply=reply):
                 context = self.context(self.stop(last_assistant_message=reply))
-                self.assertIn("other#21", context)
+                self.assertIn("other#24", context)
                 self.assertIn("取り下げた", context)
                 self.assertNotIn("app#30 を勧めている", context)
 
@@ -509,17 +509,17 @@ class SlotsGuardTest(HookTest):
             "acme/app#30 をマージしていいですか？",
             "acme/other#22 をマージしていいですか？",
             # 待っていることの報告と、対象を添えただけの問いは、勧めではない。
-            "acme/app#7 は、依存の先の acme/other#21 が入るのを待っています。",
-            "acme/other#21 が入ったら、acme/app#30 をマージしていいですか？",
+            "acme/app#7 は、依存の先の acme/other#24 が入るのを待っています。",
+            "acme/other#24 が入ったら、acme/app#30 をマージしていいですか？",
         ):
             with self.subTest(reply=reply):
                 self.add(user("acme/app#30 と acme/other#22 はどう？"))
                 self.assertNotIn("取り下げた", self.context(self.stop(last_assistant_message=reply)))
 
     def test_refused_pull_request_is_outside(self):
-        self.add(*WORK, user("acme/other#21 を見て"), user("２１はお前関係ない作業だからマージすんな"))
+        self.add(*WORK, user("acme/other#24 を見て"), user("２４は別の人の作業だからマージしないで"))
         self.stop()
-        reply = "acme/other#21 をマージしていいですか？"
+        reply = "acme/other#24 をマージしていいですか？"
         self.assertIn("取り下げた", self.context(self.stop(last_assistant_message=reply)))
 
     def test_backlog_may_be_proposed_when_the_user_asked_for_it(self):

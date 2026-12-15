@@ -123,7 +123,7 @@ class ReadRequestTest(unittest.TestCase):
         for text, expected in (
             ("87 を PR まで", ["#87"]),
             ("PR 87と#88、app#89", ["app#89", "#88", "#87"]),
-            ("２１をマージ", ["#21"]),
+            ("２４をマージ", ["#24"]),
             ("2 本ともマージ、3 件閉じて、2度とするな", []),
             ("12/29 の 10:30 に v1.2.3 を出して", []),
             ("acme/app/pull/3 ではなく 2026-01-02 の分", []),
@@ -132,10 +132,10 @@ class ReadRequestTest(unittest.TestCase):
                 self.assertCountEqual(session_scope.spoken_refs(text), expected)
 
     def test_prohibition(self):
-        for text in ("21 はマージすんな", "21 は触らないで", "21 は関係ない", "21 はやめて", "21 を勝手に探すな"):
+        for text in ("24 はマージすんな", "24 は触らないで", "24 は関係ない", "24 はやめて", "24 を勝手に探すな"):
             with self.subTest(text=text):
-                self.assertEqual(session_scope.read_request(text, ""), ([], [], ["#21"]))
-        for text in ("21 は残ってないので直して", "21 をマージするなら先に 22 を直して"):
+                self.assertEqual(session_scope.read_request(text, "")[:3], ([], [], ["#24"]))
+        for text in ("24 は残ってないので直して", "24 をマージするなら先に 22 を直して"):
             with self.subTest(text=text):
                 self.assertEqual(session_scope.read_request(text, "")[2], [])
 
@@ -143,21 +143,85 @@ class ReadRequestTest(unittest.TestCase):
         """発言の対象を、待つ先や比べる相手として出てくる番号まで広げない。"""
         for text, granted, refused in (
             ("acme/app#7 を PR まで", ["acme/app#7"], []),
-            ("acme/app#7 は acme/other#21 を待ってるから、先に acme/app#8 を直して", ["acme/app#7", "acme/app#8"], []),
-            ("acme/other#21 の後に acme/app#7 をマージして", ["acme/app#7"], []),
-            ("acme/app#7（acme/other#21 に依存）を進めて", ["acme/app#7"], []),
-            ("acme/other#21 って何の PR？", [], []),
+            ("acme/app#7 は acme/other#24 を待ってるから、先に acme/app#8 を直して", ["acme/app#8"], []),
+            ("acme/other#24 の後に acme/app#7 をマージして", ["acme/app#7"], []),
+            ("acme/app#7（acme/other#24 に依存）を進めて", ["acme/app#7"], []),
+            ("acme/other#24 って何の PR？", [], []),
             ("acme/app#7 をマージしてくれる？", ["acme/app#7"], []),
             ("acme/app#30 はレビュー不要なのでマージして", ["acme/app#30"], []),
             ("acme/app#30 をマージしてブランチは消さないで", ["acme/app#30"], []),
             ("acme/app#30 の CI は関係ないのでマージして", ["acme/app#30"], []),
             ("心配しないで acme/app#30 をマージして", ["acme/app#30"], []),
-            ("acme/app#21 はやめて acme/app#22 をマージして", ["acme/app#22"], ["acme/app#21"]),
+            ("acme/app#24 はやめて acme/app#22 をマージして", ["acme/app#22"], ["acme/app#24"]),
             ("やっぱり acme/app#12 は後で", [], ["acme/app#12"]),
+            ("PR 87 と 88", ["#87", "#88"], []),
+            ("これをレビューして\nhttps://github.com/acme/app/pull/7/files", ["acme/app#7"], []),
+            ("これやって https://github.com/acme/app/issues/8", ["acme/app#8"], []),
+            ("#24、#7 の順にマージして", ["#24", "#7"], []),
+            ("#24 も閉じていいよ 用は済んだ", ["#24"], []),
+            ("#24 をマージしてから #7 を直して", ["#24", "#7"], []),
+            ("#24 を見て、直して", ["#24"], []),
+            ("#7 の CI が落ちてる。直して", ["#7"], []),
+            ("#24 (関連: #7, #8) をマージして", ["#24"], []),
+            ("#24 の項目 3 は不要なので 1 と 2 だけ進めて", ["#24"], []),
         ):
             with self.subTest(text=text):
                 found = session_scope.read_request(text, "")
                 self.assertEqual((found[0], found[2]), (granted, refused))
+
+    def test_complaint_and_mention_are_not_requests(self):
+        """苦情、「？」の無い質問、読むだけの頼み、参考として挙げた番号は、頼んだことにならない。"""
+        for text in (
+            "#24 はお前の担当じゃない",
+            "#24 は頼んでない",
+            "#24 は別セッションの作業だから",
+            "なんで #24 をマージしようとしてるの",
+            "#24 って何",
+            "#24 を見て",
+            "#24 の内容を教えて",
+            "#24 はマージ禁止",
+            "#24 をマージしてはいけない",
+            "#24 はマージしなくていい",
+            "#24 をマージしないでくれる？",
+            "#24 のマージは保留",
+            "#24 は俺がマージしておく",
+            "#24 は自分でやる",
+            "#24 はもうマージした",
+            "#24 以外をマージして",
+            "#24 じゃなくて #7 をマージして",
+            "#24 を参考に #7 を直して",
+            "#24 みたいに #7 を直して",
+            "#24 に書いてある通りに #7 を直して",
+            "#24 のブランチから #7 を切って",
+            "#24 はそのままで #7 をマージして",
+            "#24 は無視して #7 を進めて",
+            "#24 には触れずに #7 を直して",
+            "#24 がマージされたので #7 を進めて",
+            "#7 をブロックしてるのは #24",
+            "#24 が終わったら、マージして",
+        ):
+            with self.subTest(text=text):
+                found = session_scope.read_request(text, "")
+                self.assertNotIn("#24", found.granted)
+                self.assertNotIn("#24", found.closing)
+                if "#7 を" in text and "ブロック" not in text:
+                    self.assertEqual(found.granted, ["#7"])
+
+    def test_only_merging_is_prohibited(self):
+        """マージだけを止めた発言は、同じ対象のほかの頼みを取り消さない。"""
+        for text in (
+            "#24 を直して、マージはしないで",
+            "#24 を直して マージはするな",
+            "#24 を進めて。マージはしないで",
+            "#24 はマージしないで PR まで",
+        ):
+            with self.subTest(text=text):
+                found = session_scope.read_request(text, "")
+                self.assertEqual((found.granted, found.banned, found.closing), (["#24"], ["#24"], []))
+        # 一部だけを止めたものと、待つよう言っただけのものは、全体を止めたことにならない。
+        for text in ("#24 の 2 番目の項目はやらないで", "#24 の CI が終わるまで待って"):
+            with self.subTest(text=text):
+                self.assertEqual(session_scope.read_request(text, "").refused, [])
 
     def test_large_paste_is_read_in_time(self):
         """囲まれずに届いた大きな貼り付けで、フックの時間を使い切らない。"""

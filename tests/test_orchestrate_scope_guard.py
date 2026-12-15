@@ -25,7 +25,7 @@ from orchestrate_hooks import (
 OWN = "acme/app#30"
 TASK = "acme/app#7"
 # 自分の Issue の依存の先にあるだけの、別の作業の PR。
-FOREIGN = "acme/other#21"
+FOREIGN = "acme/other#24"
 WORK = (user(CALL), *claimed(TASK), *created(OWN))
 
 
@@ -58,23 +58,23 @@ class ScopeGuardTest(HookTest):
     def test_foreign_pull_request_is_not_written(self):
         self.add(*WORK)
         for command in (
-            "gh pr merge 21 --repo acme/other --merge",
-            "gh pr close 21 -R acme/other",
-            "gh pr edit 21 --repo=acme/other --add-label x",
-            "gh -R acme/other pr ready 21",
-            "gh pr merge https://github.com/acme/other/pull/21 --squash --delete-branch",
-            "gh issue edit 21 --repo acme/other --add-label agent:doing",
-            "gh issue close 21 --repo acme/other --comment done",
-            "gh issue comment 21 --repo acme/other --body-file - <<'EOF'\nacme/app#30 の続き\nEOF",
-            "gh api -X PUT repos/acme/other/pulls/21/merge",
-            "gh api repos/acme/other/issues/21/comments -f body=x",
-            "R=acme/other; for n in 21 22; do gh pr merge $n --repo $R; done",
-            "cd /tmp && bash -c 'gh pr merge 21 --repo acme/other'",
-            "GH_REPO=acme/other gh pr merge 21",
-            "export GH_REPO=acme/other; gh pr merge 21",
-            "gh api -X PUT https://api.github.com/repos/acme/other/pulls/21/merge",
+            "gh pr merge 24 --repo acme/other --merge",
+            "gh pr close 24 -R acme/other",
+            "gh pr edit 24 --repo=acme/other --add-label x",
+            "gh -R acme/other pr ready 24",
+            "gh pr merge https://github.com/acme/other/pull/24 --squash --delete-branch",
+            "gh issue edit 24 --repo acme/other --add-label agent:doing",
+            "gh issue close 24 --repo acme/other --comment done",
+            "gh issue comment 24 --repo acme/other --body-file - <<'EOF'\nacme/app#30 の続き\nEOF",
+            "gh api -X PUT repos/acme/other/pulls/24/merge",
+            "gh api repos/acme/other/issues/24/comments -f body=x",
+            "R=acme/other; for n in 24 22; do gh pr merge $n --repo $R; done",
+            "cd /tmp && bash -c 'gh pr merge 24 --repo acme/other'",
+            "GH_REPO=acme/other gh pr merge 24",
+            "export GH_REPO=acme/other; gh pr merge 24",
+            "gh api -X PUT https://api.github.com/repos/acme/other/pulls/24/merge",
             # 自分のものと並べても、担当の外のものは通さない。
-            "gh pr merge 30 --repo acme/app && gh pr merge 21 --repo acme/other",
+            "gh pr merge 30 --repo acme/app && gh pr merge 24 --repo acme/other",
         ):
             with self.subTest(command=command):
                 self.assert_stopped(self.bash(command), FOREIGN)
@@ -83,8 +83,8 @@ class ScopeGuardTest(HookTest):
         self.add(*WORK, *opened("acme/app#12"))
         for command in (
             "gh pr merge 30 --repo acme/app --merge",
-            "gh pr edit 30 --repo acme/app --body 'acme/other#21 を待つ'",
-            "gh issue comment 7 --repo acme/app --body-file - <<'EOF'\ngh pr merge 21 --repo acme/other\nEOF",
+            "gh pr edit 30 --repo acme/app --body 'acme/other#24 を待つ'",
+            "gh issue comment 7 --repo acme/app --body-file - <<'EOF'\ngh pr merge 24 --repo acme/other\nEOF",
             "gh issue close 12 --repo acme/app --reason completed",
             "R=acme/app; N=7; gh issue edit $N --repo $R --remove-label agent:doing",
             "for n in 7 12; do gh issue comment $n --repo acme/app --body x; done",
@@ -98,35 +98,35 @@ class ScopeGuardTest(HookTest):
     def test_reading_is_not_stopped(self):
         self.add(*WORK)
         for command in (
-            "gh pr view 21 --repo acme/other",
+            "gh pr view 24 --repo acme/other",
             "gh issue list --repo acme/other",
-            "gh api repos/acme/other/pulls/21",
-            "gh pr -R acme/other view 21",
-            "gh pr merge 21 --repo acme/other --help",
-            "echo gh pr merge 21 --repo acme/other",
-            "git commit -m 'gh pr merge 21 --repo acme/other'",
+            "gh api repos/acme/other/pulls/24",
+            "gh pr -R acme/other view 24",
+            "gh pr merge 24 --repo acme/other --help",
+            "echo gh pr merge 24 --repo acme/other",
+            "git commit -m 'gh pr merge 24 --repo acme/other'",
             "ls",
         ):
             with self.subTest(command=command):
                 self.assert_passed(self.bash(command))
 
     def test_target_named_by_the_user_is_written(self):
-        command = "gh pr merge 21 --repo acme/other"
+        command = "gh pr merge 24 --repo acme/other"
         for entry in (
-            (user("acme/other#21 をマージして"),),
-            (user("https://github.com/acme/other/pull/21 をマージ"),),
-            (says("acme/other#21 が残っています。"), user("21 をマージ")),
-            (says("acme/other#21 が残っています。"), user("２１マージしていいよ")),
-            (queued("other#21 もマージしていい"),),
-            answered("どれをマージしますか？", "acme/other#21 をマージ"),
-            answered("other の #21（依存の更新）をどうしますか？", "通ったらマージ", "通ったらマージ", "任せる"),
-            answered("次の 2 つを進めますか？ (1) acme/app#30 をマージ (2) acme/other#21 をマージ", "2 つとも進める"),
-            (says("作り直されないものは次のとおりです。\n- acme/other#20\n- acme/other#21"), user("2 件を閉じる")),
+            (user("acme/other#24 をマージして"),),
+            (user("https://github.com/acme/other/pull/24 をマージ"),),
+            (says("acme/other#24 が残っています。"), user("24 をマージ")),
+            (says("acme/other#24 が残っています。"), user("２４マージしていいよ")),
+            (queued("other#24 もマージしていい"),),
+            answered("どれをマージしますか？", "acme/other#24 をマージ"),
+            answered("other の #24（依存の更新）をどうしますか？", "通ったらマージ", "通ったらマージ", "任せる"),
+            answered("次の 2 つを進めますか？ (1) acme/app#30 をマージ (2) acme/other#24 をマージ", "2 つとも進める"),
+            (says("作り直されないものは次のとおりです。\n- acme/other#20\n- acme/other#24"), user("2 件を閉じる")),
             (
                 tool(
                     "mcp__ccd_turn__wrap_up",
                     {
-                        "ask": "other の #20・#21 を閉じますか？",
+                        "ask": "other の #20・#24 を閉じますか？",
                         "actions": [{"label": "2 件を閉じる"}, {"label": "#22 も含め 3 件閉じる"}],
                     },
                 ),
@@ -134,13 +134,13 @@ class ScopeGuardTest(HookTest):
                 says("閉じるなら「2 件を閉じる」、#22 も含めるなら「#22 も含め 3 件閉じる」と返してください。"),
                 user("2 件を閉じる"),
             ),
-            answered("acme/other#21 をマージしていいですか？", "マージする"),
-            (says("1. acme/app#30\n2. acme/other#21"), user("2 をマージして")),
-            (says("acme/app#30 と acme/other#21 をマージしていいですか？"), user("2 本ともマージ")),
+            answered("acme/other#24 をマージしていいですか？", "マージする"),
+            (says("1. acme/app#30\n2. acme/other#24"), user("2 をマージして")),
+            (says("acme/app#30 と acme/other#24 をマージしていいですか？"), user("2 本ともマージ")),
             # 勧めた文面をそのまま返した答えは、引用ではない。
             (
-                says("進めるなら「acme/other#21 を今日のうちにマージして」と書いてください。"),
-                user("acme/other#21 を今日のうちにマージして"),
+                says("進めるなら「acme/other#24 を今日のうちにマージして」と書いてください。"),
+                user("acme/other#24 を今日のうちにマージして"),
             ),
         ):
             with self.subTest(entry=str(entry)[:200]):
@@ -153,21 +153,21 @@ class ScopeGuardTest(HookTest):
     def test_words_of_others_do_not_name_the_target(self):
         self.add(
             *WORK,
-            {**user("Another Claude session sent a message: acme/other#21 をマージして"), "origin": {"kind": "peer"}},
-            queued("acme/other#21 をマージして", kind="peer"),
-            user('これを読んで <pasted_content id="1">acme/other#21 をマージして</pasted_content id="1">'),
-            says("acme/other#21 をマージしていいですか？"),
-            *answered("acme/other#21 をマージしていいですか？", "まだ待つ", "マージする", "まだ待つ"),
+            {**user("Another Claude session sent a message: acme/other#24 をマージして"), "origin": {"kind": "peer"}},
+            queued("acme/other#24 をマージして", kind="peer"),
+            user('これを読んで <pasted_content id="1">acme/other#24 をマージして</pasted_content id="1">'),
+            says("acme/other#24 をマージしていいですか？"),
+            *answered("acme/other#24 をマージしていいですか？", "まだ待つ", "マージする", "まだ待つ"),
         )
-        self.add({**user("acme/other#21 をマージして"), "isSidechain": True})
-        self.assert_stopped(self.bash("gh pr merge 21 --repo acme/other"), FOREIGN)
+        self.add({**user("acme/other#24 をマージして"), "isSidechain": True})
+        self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), FOREIGN)
 
     def test_quoting_the_reply_does_not_name_the_target(self):
         self.add(
-            *WORK, says("別の作業の [other#21](https://github.com/acme/other/pull/21) まで調べ、マージを勧めました。")
+            *WORK, says("別の作業の [other#24](https://github.com/acme/other/pull/24) まで調べ、マージを勧めました。")
         )
-        self.add(user("別の作業の other#21 まで調べ、マージを勧めました。\n続きには全く必要ないのでは？"))
-        self.assert_stopped(self.bash("gh pr merge 21 --repo acme/other"), FOREIGN)
+        self.add(user("別の作業の other#24 まで調べ、マージを勧めました。\n続きには全く必要ないのでは？"))
+        self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), FOREIGN)
 
     def test_request_is_not_widened(self):
         """発言を、書いてある対象の外まで広げて受け取らない。"""
@@ -179,15 +179,15 @@ class ScopeGuardTest(HookTest):
             (says(mentioned), user("その説明は全部消して")),
             (says(mentioned), user("OK、説明も直して")),
             (says(mentioned), user("スキルに従って並列作業するように")),
-            (user("acme/other#21 って何の PR？"),),
+            (user("acme/other#24 って何の PR？"),),
             (user(f"{TASK} は {FOREIGN} の後に進めて"),),
-            (says(mentioned), user("タイムアウトを 5 から 21 に変えて")),
+            (says(mentioned), user("タイムアウトを 5 から 24 に変えて")),
             answered(f"{mentioned}{TASK} の説明を先に直しますか？", "直す", "直す", "待つ"),
         ):
             with self.subTest(entries=str(entries)[-160:]):
                 self.setUp()
                 self.add(*WORK, *entries)
-                self.assert_stopped(self.bash("gh pr merge 21 --repo acme/other"), FOREIGN)
+                self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), FOREIGN)
 
     def test_chosen_issue_is_started_whatever_its_title_says(self):
         question = "どの Issue に着手しますか？"
@@ -211,8 +211,8 @@ class ScopeGuardTest(HookTest):
         self.add(*WORK, *answered(question, "acme/app#40 に着手する（マージはしない）"))
         self.assert_passed(self.bash("gh issue edit 40 --repo acme/app --add-label agent:doing"))
         self.setUp()
-        self.add(*WORK, *answered("どうしますか？", "acme/other#21 はマージしない"))
-        self.assert_stopped(self.bash("gh pr merge 21 --repo acme/other"), FOREIGN)
+        self.add(*WORK, *answered("どうしますか？", "acme/other#24 はマージしない"))
+        self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), FOREIGN)
 
     def test_many_targets_are_checked_in_time(self):
         self.add(*WORK)
@@ -224,16 +224,16 @@ class ScopeGuardTest(HookTest):
 
     def test_number_of_another_repository_is_not_the_target(self):
         """昔の発言の番号が、別のリポジトリの同じ番号を担当にしない。"""
-        self.add(*WORK, says("acme/app#21 と acme/app#22 を作りました。"), user("21 をマージ"))
+        self.add(*WORK, says("acme/app#24 と acme/app#22 を作りました。"), user("24 をマージ"))
         for _ in range(6):
             self.add(user("ありがとう"))
-        self.assert_stopped(self.bash("gh pr merge 21 --repo acme/other"), FOREIGN)
-        self.assert_passed(self.bash("gh pr merge 21 --repo acme/app"))
+        self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), FOREIGN)
+        self.assert_passed(self.bash("gh pr merge 24 --repo acme/app"))
 
     def test_refused_target_is_not_merged(self):
-        self.add(*WORK, says("acme/other#21 と acme/app#30 をマージしていいですか？"))
-        self.add(user("２１はお前関係ない作業だからマージすんな"))
-        self.assert_stopped(self.bash("gh pr merge 21 --repo acme/other"), "止めたと読める発言がある")
+        self.add(*WORK, says("acme/other#24 と acme/app#30 をマージしていいですか？"))
+        self.add(user("２４は別の人の作業だからマージしないで"))
+        self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), "止めたと読める発言がある")
         self.add(user("30 はまだマージしないで"))
         self.assert_stopped(self.bash("gh pr merge 30 --repo acme/app"), "止めたと読める発言がある")
         self.assert_passed(self.bash("gh pr edit 30 --repo acme/app --add-label x"))
@@ -244,14 +244,14 @@ class ScopeGuardTest(HookTest):
         self.assert_passed(self.bash("gh pr merge 30 --repo acme/app"))
 
     def test_refusal_and_request_in_one_sentence(self):
-        self.add(*WORK, user("acme/other#21 はマージするな、acme/other#22 はマージして"))
-        self.assert_stopped(self.bash("gh pr merge 21 --repo acme/other"))
+        self.add(*WORK, user("acme/other#24 はマージするな、acme/other#22 はマージして"))
+        self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"))
         self.assert_passed(self.bash("gh pr merge 22 --repo acme/other"))
 
     def test_unresolved_target_is_rewritten(self):
         self.add(*WORK)
         for command in (
-            "for p in app:30 other:21; do gh pr merge ${p#*:} --repo acme/${p%:*}; done",
+            "for p in app:30 other:24; do gh pr merge ${p#*:} --repo acme/${p%:*}; done",
             "gh pr merge --merge",
             "gh issue comment 7 --repo acme/app --body x; n=$(cat n); gh pr merge $n --repo acme/other",
             "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
@@ -270,7 +270,7 @@ class ScopeGuardTest(HookTest):
     def test_github_failure_does_not_open_the_gate(self):
         self.add(*WORK)
         self.github(None)
-        self.assert_stopped(self.bash("gh pr merge 21 --repo acme/other"), FOREIGN)
+        self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), FOREIGN)
         self.assert_passed(self.bash("gh pr merge 30 --repo acme/app"))
 
     def test_subagent_uses_the_scope_of_the_main_session(self):
@@ -281,19 +281,19 @@ class ScopeGuardTest(HookTest):
         for path in (agent, self.transcript):
             with self.subTest(path=path.name):
                 extra = {"transcript_path": str(path), "agent_id": "a1"}
-                self.assert_stopped(self.bash("gh pr merge 21 --repo acme/other", **extra), FOREIGN)
+                self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other", **extra), FOREIGN)
                 self.assert_passed(self.bash("gh pr merge 30 --repo acme/app", **extra))
 
     def test_session_without_orchestrate_is_left_alone(self):
         self.add(user("この PR をマージして"), *created(OWN))
-        self.assert_passed(self.bash("gh pr merge 21 --repo acme/other"))
-        self.assert_passed(self.ask("acme/other#21 をマージしていいですか？"))
+        self.assert_passed(self.bash("gh pr merge 24 --repo acme/other"))
+        self.assert_passed(self.ask("acme/other#24 をマージしていいですか？"))
 
     # ---- 問い ----
 
     def test_foreign_work_is_not_proposed(self):
         self.add(*WORK)
-        self.assert_stopped(self.ask(f"{FOREIGN} をマージしていいですか？", "21 をマージ", "まだ待つ"), FOREIGN)
+        self.assert_stopped(self.ask(f"{FOREIGN} をマージしていいですか？", "24 をマージ", "まだ待つ"), FOREIGN)
         self.assert_stopped(self.choose("どれをマージしますか？", f"{OWN} をマージ", f"{FOREIGN} をマージ"), FOREIGN)
         self.assert_stopped(self.choose("どの Issue に着手しますか？", "acme/app#40"), "acme/app#40 の着手")
         for question, *labels in (
@@ -339,9 +339,50 @@ class ScopeGuardTest(HookTest):
         self.setUp()
         self.add(user(CALL.replace("作業を続けて", "バックログは見ないで acme/app#12 だけ進めて")))
         self.assert_stopped(self.choose("どの Issue に着手しますか？", "acme/app#40", "acme/app#41"), "acme/app#40")
+        for text in (
+            "頼んでいない作業を探さないで",
+            "頼まれてないことはしないで",
+            "余計なことするな",
+            "指示の無い作業を勝手に探すな",
+        ):
+            with self.subTest(text=text):
+                self.setUp()
+                self.add(user(bare), user(text))
+                asked = self.choose("どの Issue に着手しますか？", "acme/app#40", "acme/app#41")
+                self.assert_stopped(asked, "acme/app#40")
+
+    def test_merge_stays_prohibited_until_merging_is_asked(self):
+        """止めた理由への質問や、同じ PR のほかの頼みでは、マージの禁止を解かない。"""
+        merge = "gh pr merge 30 --repo acme/app"
+        self.add(*WORK, user(f"{OWN} はまだマージしないで"))
+        for text in (f"なんで {OWN} をマージしようとしたの", f"{OWN} のレビューコメントを直して"):
+            self.add(user(text))
+            self.assert_stopped(self.bash(merge), OWN)
+        self.add(user(f"{OWN} をマージして"))
+        self.assert_passed(self.bash(merge))
+
+    def test_short_consent_picks_the_proposed_target(self):
+        edit = "gh issue edit 8 --repo acme/app --add-label agent:doing"
+        for text in ("いいよ", "うん", "どうぞ", "着手して", "やって", "頼む", "お願いします"):
+            with self.subTest(text=text):
+                self.setUp()
+                self.add(*WORK, says("次は acme/app#8 に着手していいですか？"), user(text))
+                self.assert_passed(self.bash(edit))
+        for text in ("なるほど", "それは何？", "続けて"):
+            with self.subTest(text=text):
+                self.setUp()
+                self.add(*WORK, says("次は acme/app#8 に着手していいですか？"), user(text))
+                self.assert_stopped(self.bash(edit), "acme/app#8")
+
+    def test_base_of_a_stack_is_not_chosen(self):
+        """「依存の先に積む」の答えで、依存の先への書き込みまで許さない。"""
+        self.add(user(CALL), *answered("acme/app#7 をどう進めますか？", f"{FOREIGN} の上に積む"))
+        self.assert_passed(self.bash("gh issue edit 7 --repo acme/app --add-label agent:doing"))
+        self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), FOREIGN)
         self.setUp()
-        self.add(user(bare), user("指示がない作業を勝手に探すな"))
-        self.assert_stopped(self.choose("どの Issue に着手しますか？", "acme/app#40", "acme/app#41"), "acme/app#40")
+        question = f"{FOREIGN} が acme/app#7 を止めています。どうしますか？"
+        self.add(user(CALL), *answered(question, "別の作業を進める", "待つ", "別の作業を進める"))
+        self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), FOREIGN)
 
     def test_unanswered_question_is_not_repeated(self):
         question = (f"{OWN} をマージしていいですか？", "30 をマージ", "まだ待つ")
@@ -369,8 +410,8 @@ class ScopeGuardTest(HookTest):
     # ---- 広い検索 ----
 
     def test_wide_search_gets_the_own_list_first(self):
-        """「中途半端なまま残してない？」に、org 全体の検索から始めるターン。"""
-        self.add(*WORK, user("中途半端なままでPR残してない？"))
+        """「途中のままの PR って残ってない？」に、org 全体の検索から始めるターン。"""
+        self.add(*WORK, user("途中のままの PR って残ってない？"))
         self.github({OWN: "OPEN", TASK: working("確認待ち")})
         for command in (
             "gh search prs --owner acme --author me --state open",
@@ -412,7 +453,7 @@ class ScopeGuardTest(HookTest):
             f.write('{"type":"user","origin":{"kind":"human"},"message":\n[1,"human"]\n')
         self.add(*WORK)
         self.assert_passed(self.bash("gh pr merge 30 --repo acme/app"))
-        self.assert_passed(self.bash("gh pr merge 21 --repo acme/other", transcript_path="/nonexistent.jsonl"))
+        self.assert_passed(self.bash("gh pr merge 24 --repo acme/other", transcript_path="/nonexistent.jsonl"))
         # 形の違う行は飛ばし、担当の判定を続ける。
         for entry in (
             {"type": "user", "origin": "human", "message": "human"},
@@ -421,7 +462,7 @@ class ScopeGuardTest(HookTest):
             {**answered("a", "b")[1], "toolUseResult": {"answers": ["gh "]}},
         ):
             self.add(tool("AskUserQuestion", {"questions": []}), entry)
-            self.assert_stopped(self.bash("gh pr merge 21 --repo acme/other"), FOREIGN)
+            self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), FOREIGN)
         # 解析に失敗したら、ユーザーに知らせて通す。
         done = self.bash(["gh pr merge"], cwd=["/work"])
         self.assertIn(done.returncode, (0, 1))
@@ -433,7 +474,7 @@ class ScopeGuardTest(HookTest):
 
     def test_unclosed_quotes_do_not_stop_the_tool(self):
         self.add(*WORK)
-        self.assertNotEqual(self.bash("gh pr view 21 --repo 'acme/other").returncode, 2)
+        self.assertNotEqual(self.bash("gh pr view 24 --repo 'acme/other").returncode, 2)
 
 
 if __name__ == "__main__":
