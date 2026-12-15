@@ -17,8 +17,9 @@ git-workflow skill の振り分け表にある skill が持つ。どれも、そ
 この skill はユーザーだけが呼べるので、モデルは呼び直せない。会話の要約の後に Claude Code が戻すのはこのファイルの
 本文だけで、参照ファイルは戻らない。本文も、ほかの skill と合わせた枠を超えると、先に呼んだ skill から丸ごと外れ、
 呼び直しの案内にも出ない。台帳の節の 1 行目に `${CLAUDE_SKILL_DIR}` を書き、要約の後は台帳を読み直す。この本文が
-会話に戻っていなければ `${CLAUDE_SKILL_DIR}/SKILL.md` を Read で読み、下の表の場面の途中なら、その参照ファイルも
-読み直してから続ける。gh-issue・subagent-brief・`git-*` の skill は、要約の後に Skill ツールで呼び直す。
+会話に戻っていないか、途中で切れていれば `${CLAUDE_SKILL_DIR}/SKILL.md` を Read で読み、下の表の場面の途中なら、
+その参照ファイルも読み直してから続ける。gh-issue・subagent-brief・`git-*` の skill は、要約の後に本文が欠けていれば、
+使う前に Skill ツールで呼び直す。
 
 ## 並列の条件
 

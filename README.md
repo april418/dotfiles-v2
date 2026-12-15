@@ -232,6 +232,16 @@ lint の辞書に無い語（LLM の context を指す「文脈」、区分を�
 - 出せる作業が増えうることが起きた（PR のマージ、Issue のクローズ、`AskUserQuestion`、ユーザーの「着手」「続けて」などの発言、
   `/orchestrate` の呼び直し）
 
+会話の要約（圧縮）の後に Claude Code が戻す skill の本文は、途中で切れるか、丸ごと外れることがある。フック
+`files/hooks/remind-used-skills.py` は要約の直後（`SessionStart` の `compact`）に、そのセッションで Skill ツールから呼んだ
+skill の名前を新しい順に知らせる。本文が欠けている skill があれば、それが扱う操作の前に呼び直すよう求める。どの本文が
+欠けたかはフックには分からないので、見分けるのはモデルに任せる。`/orchestrate` のようにユーザーが打って呼んだ skill と、
+subagent の会話の要約では知らせない。
+
+Claude Code にも、欠けた skill を名指しして呼び直させる案内が入っているが、出ないことがある。出たときは会話記録の
+`invoked_skills` に `skillsToReload` が載る。skill が欠けた要約のたびに載るようになったら、役目が重なるので
+このフックを外す。
+
 プレイブックはプラグインを取得しない。宣言を読んだ Claude Code が、セッションの開始後にマーケットプレイスを
 登録して（github のものはクローンして）プラグインを取得する。宣言だけの状態では、マーケットプレイスがまだ登録されて
 いないので、`claude plugin install` も `claude plugin marketplace update` も not found で失敗する。セッションを待たずに
