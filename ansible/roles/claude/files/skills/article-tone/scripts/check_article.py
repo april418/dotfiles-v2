@@ -26,11 +26,12 @@ MAX_SHIMASHOU = 2
 LONG_SENTENCE = 50
 MIN_LINES_FOR_RATIO = 20
 MAX_UNKNOWNS = 2
+MAX_NEGATIVE_RUN = 2
+MAX_NUMBERS_PER_HEADING = 6
 MAX_FLAT_LINES = 21
 MAX_SAME_NOUN = 2
 UNIT_NOUNS = ("ドル", "トークン", "ミリ秒")
 
-UNKNOWNS_TITLE = "まだ測れていないこと"
 FRAME_TITLES = ("TL;DR", "はじめに", "まとめ", "おわりに", "最後に")
 
 HEADING = re.compile(r"(#+)\s+(.*)")
@@ -53,13 +54,29 @@ WARM = re.compile(r"[！？!?…]|ですね|ですよね|こんな感じ")
 UNKNOWN = re.compile(
     r"(?:測っ|測定し|計測し|確かめ|確認し|検証し|補正し)て(?:は)?(?:い|お)?(?:ません|らず|ない)"
     r"|(?:測|確かめら|確認でき|測定でき|計測でき|検証でき)(?:れ)?(?:て(?:い)?)?ません"
-    r"|分かって(?:い|お)?(?:ません|らず|ない)|分かりません|不明(?:です|な)"
+    r"|分かって(?:い|お)?(?:ません|らず|ない)|分かりません(?!でした)|不明(?:です|な)"
 )
+UNKNOWNS_TITLE = re.compile(
+    r"(?:測|測定|計測|確かめ|確認|検証|分か|わか|試)[ぁ-ん]{0,6}(?:ない|なかった)(?:こと|点|項目|部分)$"
+    r"|^(?:未検証|未確認|未測定)(?:の?(?:こと|点|項目|部分))?$"
+)
+# 文末の否定。「〜ませんか」の誘いは除く。形だけが否定で打ち消していない言い方は NOT_NEGATIVE で除く。
+NOT_NEGATIVE = re.compile(
+    r"かもしれ(?:ません|ない)|な(?:ければ|くては)(?:なり|いけ)ません|(?:問題|間違い)は?ありません|(?:構い|かまい|すみ)ません"
+)
+NEGATIVE = re.compile(r"(?:ません(?:でした)?|(?:では|じゃ|てい|れ|でき)ない(?:です)?|なかったです)(?:[。！]|$)")
+POINTER = re.compile(r"(?<![一-龠])(?:この|その|これ|それ)(?!ほか|他|まま|後|ため|ぞれ|でも|では|なら|から|まで)")
+CONNECTED = re.compile(r"(?:そこで|そのため|ただし|しかし|それでも|また|一方|なので|例えば|たとえば|次に|まず|今は)")
 UNDECIDED = re.compile(
     r"決めて(?:いな|いません|おらず)|決まって(?:いな|いません|おらず)|未定|検討中|検討して|調整中|調整して|様子を見|途中です|模索|試して(?:い|お)|お試し|仮の"
 )
 TLDR_HEDGE = re.compile(r"見積もり|ただし|場合に?よ|を除[きく]|除いて|かもしれ")
-TLDR_HEDGE_CANDIDATE = re.compile(r"目安|可能性|一部")
+TLDR_HEDGE_CANDIDATE = re.compile(r"目安|可能性|一部|およそ|\d\s*[%％]?\s*ほど")
+# 「契約 10 件」「予約 3 件」の「約」は、概数の「約」ではない。
+ABOUT = re.compile(r"(?<![一-龠])約\s*(?:\d|半)")
+PROMISED_COUNT = re.compile(r"(\d+)\s*(?:つ|個|点|選)")
+DOCUMENT_TITLE = re.compile(r"^(?:title:|#)\s+(.+)$", re.MULTILINE)
+PER_UNIT = re.compile(r"\d[\d,.]*\s*[^\s\d、。]{1,8}あたり")
 WORDING = [
     (re.compile(r"(?:^|(?<=。)|(?<=^[-*+] ))ですので"), "「そのため」にする"),
     (re.compile(r"無く"), "「なく」にする"),
@@ -68,7 +85,7 @@ WORDING = [
     (re.compile(r"(?<![一-龠])要(?:る|り(?:ます|ました|ません)|らない|れば)"), "「必要な」「必要です」にする"),
 ]
 BARE_NUMBER = re.compile(r"[約+-]?\s*\d[\d,.]*$")
-UNIT = r"件|円|ドル|回|個|人|行|台|日|時間|分|秒|ミリ秒|倍|万|トークン|文字|字|%|[KMGT]?B\b|ms\b"
+UNIT = r"件|円|ドル|回|個|人|行|台|日|時間|分|秒|ミリ秒|倍|万|トークン|文字|字|%|％|[KMGT]?B\b|ms\b"
 NUMBER_WITH_UNIT = re.compile(rf"[約+-]?\s*\d[\d,.]*\s*(?:{UNIT})")
 HEADER_WITHOUT_UNIT_OK = re.compile(rf"数|番号|順位|年|ID|バージョン|[（(].+[）)]|{UNIT}")
 NOT_A_LABEL = {"", "-", "—", "–", "なし"}
@@ -161,7 +178,6 @@ def check(text, kind="tech"):
     parts = sections(lines)
     prose = [(n, c.strip()) for n, c, _ in lines if is_prose(c)]
 
-    collected = lines_under(parts, UNKNOWNS_TITLE)
     for number, clean, raw in lines:
         if not clean.strip():
             continue
@@ -173,7 +189,7 @@ def check(text, kind="tech"):
             if "時点" not in clean[date.end() : date.end() + 4]:
                 read(number, "ルール 9 日付", date[0])
         for rule, pattern in READ:
-            if pattern.search(clean) and not (number in collected and rule == "ルール 9 断り"):
+            if pattern.search(clean):
                 read(number, rule, raw.strip())
 
     for number, clean, _ in lines:
@@ -219,6 +235,8 @@ def check(text, kind="tech"):
         if re.match(r"\s*```\w+\s*$", raw):
             read(number, "ルール 6 ファイル名", "ファイルのコードなら名前を付ける")
 
+    check_negative_run(lines, fix, read)
+
     if kind == "hobby":
         return sorted(out, key=lambda item: item[1])
 
@@ -229,7 +247,7 @@ def check(text, kind="tech"):
     if len(shimashou) > MAX_SHIMASHOU:
         fix(shimashou[MAX_SHIMASHOU], "ルール 2 しましょう", f"{len(shimashou)} 回ある")
 
-    check_openings(parts, kind, fix, read)
+    check_openings(parts, kind, tldr_limit(text), fix, read)
     if kind == "tech":
         framed = lines_under(parts, "はじめに", "おわりに", "最後に")
         for number, clean in prose:
@@ -240,18 +258,27 @@ def check(text, kind="tech"):
         check_ratios(text, prose, fix, read)
         check_marks(lines, fix)
         check_flat_run(prose, read)
-        check_unknowns(parts, fix, read)
+        check_neighbors(lines, read)
+        check_unknowns(parts, fix)
+        check_number_density(lines, read)
     return sorted(out, key=lambda item: item[1])
 
 
-def check_openings(parts, kind, fix, read):
+def tldr_limit(text):
+    """TL;DR の項目の上限。タイトルが 4 以上の数を約束していれば、その数まで書ける。"""
+    title = DOCUMENT_TITLE.search(text)
+    promised = PROMISED_COUNT.search(title[1]) if title else None
+    return max(TLDR_MAX_ITEMS, int(promised[1])) if promised else TLDR_MAX_ITEMS
+
+
+def check_openings(parts, kind, max_items, fix, read):
     """TL;DR・はじめに・まとめ・おわりにの型を見る。"""
     for number, title, content in parts:
         bullets = [(n, BULLET.match(c)[1].strip()) for n, c, _ in content if BULLET.match(c) and c[0] != " "]
         joined = "\n".join(c for _, c, _ in content)
         if title == "TL;DR":
-            if len(bullets) > TLDR_MAX_ITEMS:
-                fix(number, "ルール 1 TL;DR", f"{len(bullets)} 項目ある（1〜3 個）")
+            if len(bullets) > max_items:
+                fix(number, "ルール 1 TL;DR", f"{len(bullets)} 項目ある（{max_items} 個まで）")
             for n, item in bullets:
                 size = len(re.sub(r"\s", "", item))
                 if size > TLDR_MAX_CHARS:
@@ -265,6 +292,8 @@ def check_openings(parts, kind, fix, read):
                     fix(n, "ルール 1 TL;DR", f"保険の文言がある: {hedge[0]}")
                 elif TLDR_HEDGE_CANDIDATE.search(item):
                     read(n, "ルール 1 TL;DR", f"保険の文言か: {TLDR_HEDGE_CANDIDATE.search(item)[0]}")
+                if ABOUT.search(item):
+                    fix(n, "ルール 1 TL;DR", "数字に「約」が付いている")
                 numbers = len(NUMBER.findall(RANGE.sub("", PRODUCT_NUMBER.sub("", item))))
                 if numbers > 1:
                     read(n, "ルール 1 TL;DR", f"数字が {numbers} つある（効果の数字は 1 つまで）")
@@ -360,17 +389,96 @@ def check_flat_run(prose, read):
         run = []
 
 
-def check_unknowns(parts, fix, read):
+def check_neighbors(lines, read):
+    """同じ段落で隣り合う 2 文の、同じ文末と、指す語の重なりを見る。"""
+    previous = None
+    for number, clean, _ in lines:
+        if not is_prose(clean):
+            previous = None
+            continue
+        for sentence in (s.strip() for s in SENTENCE.findall(clean.strip())):
+            before = previous or ""
+            if before.endswith("ます。") and sentence.endswith("ます。") and not CONNECTED.match(sentence):
+                read(number, "ルール 8 同じ文末", f"理由と結果なら 1 文にする: {before}{sentence}")
+            here = len(POINTER.findall(sentence))
+            if here and here + len(POINTER.findall(before)) >= 2:
+                read(number, "ルール 8 指す語", f"「この」「その」が重なる: {before}{sentence}")
+            previous = sentence
+
+
+def check_negative_run(lines, fix, read):
+    """否定で終わる文が続く所を見る。段落や箇条書きの項目をまたいでも、続けて読まれるので 1 続きに数える。"""
+    run = []
+
+    def close():
+        if len(run) >= MAX_NEGATIVE_RUN:
+            report = fix if len(run) > MAX_NEGATIVE_RUN else read
+            report(run[0], "ルール 9 否定の続き", f"L{run[0]}〜L{run[-1]} に否定の文が {len(run)} つ続く")
+        run.clear()
+
+    for number, clean, _ in lines:
+        line = clean.strip()
+        if not line:
+            continue
+        item = BULLET.match(clean)
+        if not item and not is_prose(clean):
+            close()
+            continue
+        # 箇条書きの項目は「。」で終わらないことがあるので、残りも 1 文として見る。
+        for sentence in re.findall(r"[^。！？]+[。！？]?", item[1] if item else line):
+            if NEGATIVE.search(sentence.strip()) and not NOT_NEGATIVE.search(sentence):
+                run.append(number)
+            else:
+                close()
+    close()
+
+
+def check_number_density(lines, read):
+    """1 つの見出しの地の文に、量の数字が多すぎないかを見る。下の階層の見出しは別に数える。"""
+    number, title, amounts = 1, "", []
+    for n, clean, _ in [*lines, (0, "# ", "")]:
+        heading = HEADING.match(clean) or clean == "# "
+        if not heading:
+            if is_prose(clean):
+                amounts += NUMBER_WITH_UNIT.findall(PER_UNIT.sub("", clean))
+            continue
+        if len(amounts) > MAX_NUMBERS_PER_HEADING:
+            found = "、".join(a.strip() for a in amounts)
+            read(number, "話の筋 数字の数", f"「{title}」に {len(amounts)} 個ある（{found}）。筋に効くものだけ残す")
+        repeated = [
+            a
+            for a, times in Counter(re.sub(r"[約\s]", "", a) for a in amounts if re.search("[%％]", a)).items()
+            if times > 1
+        ]
+        if repeated:
+            read(number, "話の筋 数字の繰り返し", f"「{title}」に同じ割合が 2 回以上ある: {'、'.join(repeated)}")
+        number, title, amounts = n, clean.lstrip("# ").strip(), []
+
+
+def check_unknowns(parts, fix):
     """測っていない・確かめていないことの断りの、数と置き場所を見る。"""
-    found = sorted({n for _, _, content in parts for n, clean, _ in content if UNKNOWN.search(clean)})
+    for number, title, _ in parts:
+        if UNKNOWNS_TITLE.search(title):
+            fix(number, "ルール 9 断り", f"断りを集めた見出し: {title}")
+    found = sorted(
+        {
+            n
+            for _, _, content in parts
+            for n, clean, _ in content
+            if UNKNOWN.search(clean) and not clean.lstrip().startswith(">")
+        }
+    )
     summary = lines_under(parts, "まとめ")
     for number in found:
         if number in summary:
             fix(number, "ルール 9 断り", "まとめに断りがある")
-    scattered = [n for n in found if n not in summary | lines_under(parts, UNKNOWNS_TITLE)]
-    if len(scattered) > MAX_UNKNOWNS:
-        where = "、".join(f"L{n}" for n in scattered)
-        read(scattered[0], "ルール 9 断りの数", f"{len(scattered)} か所ある（{where}）。表で置き場所を決める")
+    if len(found) > MAX_UNKNOWNS:
+        where = "、".join(f"L{n}" for n in found)
+        fix(
+            found[0],
+            "ルール 9 断りの数",
+            f"{len(found)} か所ある（{where}）。{MAX_UNKNOWNS} か所まで。測るか、消すか、結論を狭める",
+        )
 
 
 def check_ratios(text, prose, fix, read):

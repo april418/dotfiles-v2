@@ -100,11 +100,49 @@ class CheckArticleTest(unittest.TestCase):
         self.assertIn("ルール 8 節で指す", rules("後の節で説明します。"))
         self.assertNotIn("ルール 8 節で指す", rules("季節の話です。"))
 
-    def test_unknowns_are_counted_outside_their_heading(self):
+    def test_unknowns_are_limited_wherever_they_are(self):
         three = "速度は測っていません。\n原因は確かめていません。\n影響は確認できていません。\n"
-        self.assertIn("ルール 9 断りの数", rules("## 結果\n\n" + three, "読む"))
-        self.assertEqual(rules("## まだ測れていないこと\n\n" + three, "読む"), [])
-        self.assertNotIn("ルール 9 断りの数", rules("## 結果\n\n速度は測っていません。", "読む"))
+        self.assertIn("ルール 9 断りの数", rules("## 結果\n\n" + three))
+        self.assertIn("ルール 9 断りの数", rules("## まだ測れていないこと\n\n" + three))
+        self.assertNotIn("ルール 9 断りの数", rules("## 結果\n\n速度は測っていません。"))
+
+    def test_heading_that_collects_unknowns(self):
+        for title in (
+            "まだ測れていないこと",
+            "測っていないこと",
+            "確かめられていない点",
+            "分かっていないこと",
+            "未検証の項目",
+        ):
+            with self.subTest(title):
+                self.assertIn("ルール 9 断り", rules(f"## {title}\n\n速度です。"))
+        for title in ("測った結果", "確かめ方", "分かったこと", "使っていないファイルを消す"):
+            with self.subTest(title):
+                self.assertNotIn("ルール 9 断り", rules(f"## {title}\n\n速度です。"))
+
+    def test_negative_sentences_in_a_row(self):
+        two = "請求額ではありません。\n\n送料は含めていません。"
+        self.assertIn("ルール 9 否定の続き", rules(two, "読む"))
+        self.assertIn("ルール 9 否定の続き", rules(two + "\n税も足していません。"))
+        self.assertIn("ルール 9 否定の続き", rules("- 量れません。\n- 届きません。\n- 動きませんでした。"))
+        for text in (
+            "請求額ではありません。\n送料込みの値段です。\n税は含めていません。",
+            "気になったことはありませんか？\n困ったことはありませんか？",
+            "当てはまるかもしれません。\n増えるかもしれません。",
+            "請求額ではありません。\n\n## 次\n\n送料は含めていません。",
+        ):
+            with self.subTest(text):
+                self.assertNotIn("ルール 9 否定の続き", rules(text, "読む") + rules(text))
+
+    def test_too_many_numbers_under_one_heading(self):
+        line = "転送量は 10 件で 20% 減り、30 秒と 40 円かかりました。\n"
+        self.assertIn("話の筋 数字の数", rules("## 結果\n\n" + line * 2, "読む"))
+        self.assertNotIn("話の筋 数字の数", rules("## 結果\n\n" + line + "\n### 次\n\n" + line, "読む"))
+        self.assertNotIn("話の筋 数字の数", rules("## 結果\n\n| 量 |\n| --- |\n" + "| 10 件 |\n" * 8, "読む"))
+
+    def test_tldr_number_has_no_about(self):
+        self.assertIn("ルール 1 TL;DR", rules("## TL;DR\n\n- 画像の圧縮で転送量が約 40% 減"))
+        self.assertEqual(found("## TL;DR\n\n- 画像の圧縮で転送量が 40% 減"), [])
 
     def test_tldr_has_no_aside_or_hedge(self):
         for item in ("費用を減らした（速度は別）", "費用を減らす見積もり", "割合は調整中"):
@@ -167,11 +205,10 @@ class CheckArticleTest(unittest.TestCase):
 
     def test_unknown_forms(self):
         text = "## 結果\n\n原因は分かっていません。\n理由は分かりません。\n影響は不明です。"
-        self.assertIn("ルール 9 断りの数", rules(text, "読む"))
+        self.assertIn("ルール 9 断りの数", rules(text))
 
     def test_subheadings_belong_to_the_parent(self):
-        text = "## まだ測れていないこと\n\n### 速度\n\n測っていません。\n確かめていません。\n不明です。"
-        self.assertEqual(rules(text, "読む"), [])
+        self.assertIn("ルール 9 断り", rules("## まとめ\n\n### 速度\n\n測っていません。"))
         self.assertEqual(found("## おわりに\n\n### お礼\n\nありがとうございました！"), [])
 
     def test_bold_notes_and_emoji(self):
@@ -206,6 +243,61 @@ class CheckArticleTest(unittest.TestCase):
     def test_frontmatter_and_comments_are_skipped(self):
         self.assertEqual(found("---\ntitle: 是非\n---\n\n<!-- 是非 -->\n\n速いです。"), [])
         self.assertEqual(found("---\ntitle: a\n---\n\n是非どうぞ！")[0][0], 5)
+
+    def test_same_endings_side_by_side(self):
+        self.assertIn("ルール 8 同じ文末", rules("手で確認します。\n時間もかかります。", "読む"))
+        self.assertNotIn("ルール 8 同じ文末", rules("手で確認します。\nそこで自動にしています。", "読む"))
+        self.assertNotIn("ルール 8 同じ文末", rules("手で確認します。\n\n時間もかかります。", "読む"))
+
+    def test_pointing_words(self):
+        self.assertIn("ルール 8 指す語", rules("載りません。\nこの便にはその割引が使えません。", "読む"))
+        self.assertNotIn("ルール 8 指す語", rules("この便は早いです。\nそれぞれの値段は同じです。", "読む"))
+
+    def test_repeated_ratio_under_heading(self):
+        rule = "話の筋 数字の繰り返し"
+        self.assertIn(rule, rules("## 結果\n\n約 96% の日がありました。\n96% の日は混みました。", "読む"))
+        self.assertNotIn(rule, rules("## 前\n\n96% でした。\n\n## 後\n\n96% でした。", "読む"))
+
+    def test_negative_forms_that_do_not_deny(self):
+        for text in (
+            "必ず再起動しなければなりません。\nそのままでも問題ありません。\nどちらでも構いません。",
+            "増えるかもしれない。\n減るかもしれない。\n同じかもしれない。",
+        ):
+            with self.subTest(text):
+                self.assertNotIn("ルール 9 否定の続き", rules(text, "読む", "hobby") + rules(text, "直す", "hobby"))
+
+    def test_negative_items_without_period(self):
+        items = "- 速度は測っていません\n- 税は含めていません\n- 送料は足していません"
+        self.assertIn("ルール 9 否定の続き", rules(items))
+        apart = "速度は含めません。\n\n- 送料込み\n- 税込み\n\n税は足しません。"
+        self.assertNotIn("ルール 9 否定の続き", rules(apart, "読む"))
+
+    def test_tldr_words_that_contain_about(self):
+        for item in ("契約 10 件で通知を自動化", "予約 3 件の待ち時間を短縮", "費用を節約 40%"):
+            with self.subTest(item):
+                self.assertEqual(found(f"## TL;DR\n\n- {item}"), [])
+        self.assertIn("ルール 1 TL;DR", rules("## TL;DR\n\n- 圧縮で転送量が約半分"))
+
+    def test_tldr_follows_the_count_in_the_title(self):
+        items = "## TL;DR\n\n" + "- 圧縮で転送量を減らす\n" * 5
+        self.assertIn("ルール 1 TL;DR", rules(items))
+        self.assertNotIn("ルール 1 TL;DR", rules("# 転送量を減らす 5 つの工夫\n\n" + items))
+        self.assertIn("ルール 1 TL;DR", rules("# 転送量を減らす 4 つの工夫\n\n" + items))
+
+    def test_unknowns_that_are_not_disclaimers(self):
+        quoted = "## 引用\n\n> 原因は分かっていません。\n> 影響は確認できていません。\n> 速度は測っていません。"
+        self.assertNotIn("ルール 9 断りの数", rules(quoted))
+        for title in ("未確認のメールを自動で消す", "測っていないメトリクスを見つける"):
+            with self.subTest(title):
+                self.assertNotIn("ルール 9 断り", rules(f"## {title}\n\n速度です。"))
+        for title in ("まだ確認できていないこと", "測定していないこと", "分からないこと", "検証できなかったこと"):
+            with self.subTest(title):
+                self.assertIn("ルール 9 断り", rules(f"## {title}\n\n速度です。"))
+
+    def test_per_unit_is_not_an_amount(self):
+        line = "1 件あたりの送料は 100 円でした。\n"
+        self.assertNotIn("話の筋 数字の数", rules("## 結果\n\n" + line * 6, "読む"))
+        self.assertIn("話の筋 数字の数", rules("## 結果\n\n" + line * 7, "読む"))
 
     def test_unreadable_article(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
