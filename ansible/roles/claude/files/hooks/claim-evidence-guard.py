@@ -6,7 +6,8 @@
 登録するイベントは 2 つある。どちらも文が画面に出た後に走るので、出るのを止めるのではなく訂正させる。
 
 - PostToolBatch: ツールの前に書いた一文を見て、次の本文で訂正させる
-- Stop: 最終応答（last_assistant_message）を見て、書き直させる
+- Stop: 最終応答（last_assistant_message）を見て、書き直させる。会話記録の書き出しが遅れて最後のバッチに
+  間に合わなかった一文も、ここで見る
 """
 
 import hashlib
@@ -27,6 +28,7 @@ STATE_DIR = os.path.join(tempfile.gettempdir(), f"claude-claim-evidence-guard-{o
 # 結果が返っても、何かを調べたことにはならないツール。デスクトップアプリでは update_plan と wrap_up がほぼ毎ターン走る。
 NOT_EVIDENCE_TOOLS = {
     "AskUserQuestion",
+    "SendMessage",
     "TaskCreate",
     "TaskUpdate",
     "TodoWrite",
@@ -40,26 +42,38 @@ EVIDENCE_ATTACHMENTS = {"file", "directory", "pdf_reference", "compact_file_refe
 
 NOT_PROSE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`|「[^」]*」|『[^』]*』", re.DOTALL)
 SENTENCE = re.compile(r"[^。！!？?\n]*[。！!？?\n]?")
-# 文末か読点の前で言い切る形だけを拾う。「確かめた事実」「確認済みの内容」「確かめたら」は報告ではない。
+# 言い切って区切れる形だけを拾う。「確かめた事実」「確認済みの内容」「確かめたら」は報告ではない。
 CLAIM = re.compile(
-    r"(?:(?:確かめ|確認し|確認でき|検証し|照合し|実測し|調べ)(?:て(?:み|き|おき))?"
-    r"(?:(?:ました|たのだ|たんです)(?:けれど|けど|ところ|が|よ|ね)*(?=[、。！!♪*\s]|$)"
+    r"(?:確かめ|確認し|確認いたし|確認でき|確認が取れ|検証し|照合し|実測し|調べ)(?:て(?:み|き|おき))?"
+    r"(?:(?:ました|たのだ|たんです)(?:けれど|けど|ところ|ので|から|が|よ|ね)*(?=[、。！!♪*\s…ー—（(:：]|$)"
     # 「午前に調べた 〇〇」のように名詞に掛かる形と分けるため、「た」で終わる形は後ろの空白では拾わない。
-    r"|た(?:けれど|けど|ところ)?(?=[、。！!]|$))|確認済み(?:です|なのだ)(?:よ|ね)*(?=[、。！!♪*\s]|$))"
+    r"|た(?:けれど|けど|ところ)?(?=[、。！!…]|$))"
+    r"|確認(?:済み|完了)(?:です|なのだ)(?:よ|ね)*(?=[、。！!♪*\s…ー—（(:：]|$)"
 )
+# 自分が調べたという報告ではない文。ユーザーの返事を受け取った文と、ほかの人が確かめた文は、直前の語で見分ける。
+RECEIVED = re.compile(r"(?:回答|返事|返信|指示|承認|発言|連絡)[はをも、\s]*$|(?:マスター|ユーザー|さん)が[^、。]*$")
+# 「確かめました、と書いたのは誤りでした」のように、前の文を引いて訂正する文。
+RETRACTION = re.compile(r"[、\s]*と(?:書|伝え|報告し|言い?(?:った|いました))")
 # 「はい！」「了解です、マスター。」のような前置きの後の文も書き出しとして見る長さ。
 LEAD_CHARS = 20
 
+# 前のターンで確かめていたときに、確かめていなかったと書かせると逆向きの誤りになるので、その場合分けを先に置く。
+CORRECTION = (
+    "前のターンで確かめたことを指していたなら、いつ何を見て確かめたかを先頭に書く。そうでなければ、{claims}と書いた時点では"
+    "まだ確かめていなかったと、先頭の 1 文で訂正する。"
+)
 MID = (
-    "直近の応答本文「{claim}」は、ユーザーの発言の後に調べた結果がまだ 1 つも無いうちに、確かめたと述べている。"
-    "後ろで打ち消しても、ユーザーには虚偽の報告として届く。次の応答本文の先頭で、その時点では確かめていなかったと"
-    "1 文で訂正する。確かめたと書くのは、ここまでに返った結果で分かったことだけにし、何を見たかを添える。"
-    "前のターンの結果を指していたのなら、いつ何で確かめたかを書く。"
+    "直近の応答本文の{claims}は、ユーザーの発言の後に調べた結果がまだ 1 つも無いうちに、確かめたと述べている。"
+    "ユーザーには虚偽の報告として届く。次の応答本文で直す。"
+    + CORRECTION
+    + "その後に書く結果は、何を見て分かったかを添える。"
 )
 FINAL = (
-    "直前の最終応答「{claim}」は、このターンで何も調べずに、確かめたと述べている。今ツールで確かめるか、"
-    "確かめたという言い方をやめて、確かめていないと書く。前のターンの結果を指していたのなら、いつ何で確かめたかを"
-    "書く。そのうえで、直した最終応答を書く。"
+    "このターンの応答本文の{claims}は、ユーザーの発言の後に調べた結果がまだ 1 つも無いうちに、確かめたと述べている。"
+    "ユーザーには虚偽の報告として届き、画面に残る。最終応答を書き直す。"
+    + CORRECTION
+    + "まだ確かめていないことは、ツールで"
+    "確かめられるなら確かめてから結果を書き、確かめられないなら未確認と書く。"
 )
 
 
@@ -68,7 +82,8 @@ def head_claim(text):
     text = NOT_PROSE.sub("X", text).strip()
     lead = 0
     for sentence in SENTENCE.findall(text):
-        if CLAIM.search(sentence):
+        hit = CLAIM.search(sentence)
+        if hit and not RECEIVED.search(sentence[: hit.start()]) and not RETRACTION.match(sentence[hit.end() :]):
             return sentence.strip()
         lead += len(sentence)
         if lead > LEAD_CHARS:
@@ -121,12 +136,25 @@ def kind_of(entry):
     return "prompt"
 
 
-def prompt_has_evidence(entry):
+def has_evidence(blocks):
     """発言そのものに、調べた結果になる中身（画像・貼り付け・ユーザーが流したコマンドの出力）があるか。"""
     return any(
-        b.get("type") in ("image", "document") or re.search(r"<(?:bash-|pasted)", b.get("text") or "")
-        for b in blocks_of(entry)
+        b.get("type") in ("image", "document") or re.search(r"<(?:bash-|pasted)", b.get("text") or "") for b in blocks
     )
+
+
+def attached_evidence(item):
+    """attachment の行が、調べた結果になるものを会話に入れたか。途中で届いた人の発言は、中身があるときだけ数える。"""
+    if item.get("type") != "queued_command":
+        return item.get("type") in EVIDENCE_ATTACHMENTS
+    prompt = item.get("prompt")
+    blocks = [{"text": prompt}] if isinstance(prompt, str) else [b for b in prompt or [] if isinstance(b, dict)]
+    return (item.get("origin") or {}).get("kind") not in (None, "human") or has_evidence(blocks)
+
+
+def only_started(block):
+    """裏で走り始めた subagent の、報告を含まない結果か。"""
+    return "Async agent launched" in json.dumps(block.get("content"), ensure_ascii=False)[:200]
 
 
 def current_turn(path):
@@ -144,22 +172,20 @@ def current_turn(path):
         return None
     entries.reverse()
     prompt = entries[0]
-    if prompt_has_evidence(prompt):
+    if has_evidence(blocks_of(prompt)):
         return prompt.get("uuid"), [], True
     tools = {}
     texts = []
     for entry in entries[1:]:
         kind = entry.get("type")
         if kind == "attachment":
-            item = entry.get("attachment") or {}
-            origin = (item.get("origin") or {}).get("kind")
-            if item.get("type") in EVIDENCE_ATTACHMENTS or (
-                item.get("type") == "queued_command" and origin not in (None, "human")
-            ):
+            if attached_evidence(entry.get("attachment") or {}):
                 return prompt.get("uuid"), texts, True
         elif kind == "user":
             for b in blocks_of(entry):
-                if b.get("type") == "tool_result" and tools.get(b.get("tool_use_id")) not in NOT_EVIDENCE_TOOLS:
+                if b.get("type") != "tool_result" or tools.get(b.get("tool_use_id")) in NOT_EVIDENCE_TOOLS:
+                    continue
+                if not only_started(b):
                     return prompt.get("uuid"), texts, True
         elif kind == "assistant":
             # API のエラーなどを Claude Code が代わりに書いた行は、モデルの応答ではない。
@@ -215,10 +241,12 @@ def check(payload):
     if not turn:
         return None
     prompt, texts, evidence = turn
-    if final:
-        texts = [] if evidence else [payload.get("last_assistant_message") or ""]
+    if final and not evidence:
+        texts = [*texts, payload.get("last_assistant_message") or ""]
     claims = [c for c in map(head_claim, texts) if c and first_time(payload["session_id"], f"{prompt}:{c}")]
-    return (FINAL if final else MID).format(claim=snippet(claims[0])) if claims else None
+    if not claims:
+        return None
+    return (FINAL if final else MID).format(claims="".join(f"「{snippet(c)}」" for c in claims))
 
 
 def main():
