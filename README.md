@@ -91,7 +91,7 @@ Codex にも見せる。`~/.agents/skills/<名前>` を、`claude` ロールが�
 `~/.claude/skills` には無いので、`claude_frontend_design_skill_url` の SKILL.md を
 `~/.local/share/dotfiles/codex-skills/frontend-design/`（`XDG_DATA_HOME` があればその下）に取り、そこへリンクする
 （`codex_shared_skill_sources`）。Claude Code の subagent と worktree の分離を前提にした
-`orchestrate` は入れていない。
+`orchestrate` と、Claude Code のメモリを見る `rule-inventory` は入れていない。
 skill の中の `AskUserQuestion` などの名前は、グローバル指示の冒頭にあるとおり Codex が読み替える。
 Claude Code の skill を足したり改名したり消したりしたら、Codex に見せるかを決めて `codex_shared_skills` も直す。
 `claude` ロールは古い `~/.claude/skills/<旧名>` を消さず、一覧から外しても `~/.agents/skills` のリンクは残るので、
@@ -106,7 +106,8 @@ Claude Code の skill を足したり改名したり消したりしたら、Code
 コマンドは `claude` ロールが置いた `~/.claude/hooks/` のスクリプトをそのまま指すので、スクリプトの更新は Codex にも届く。
 Codex はシェルのツールを `Bash` という名前で hook に渡すので、matcher も Claude Code と同じものが当たる。
 `reply-language-guard.py` と `claim-evidence-guard.py` は Claude Code の会話記録の形を読むので入れていない。`orchestrate-slots-guard.py` と
-`orchestrate-scope-guard.py` も同じ理由に加え、Codex に見せない `orchestrate` の作業を見るものなので入れていない。hook を足したり改名したりしたら、
+`orchestrate-scope-guard.py` も同じ理由に加え、Codex に見せない `orchestrate` の作業を見るものなので入れていない。
+`rule-inventory-notice.py` も、Codex に見せない skill を勧めるので入れていない。hook を足したり改名したりしたら、
 Codex に登録するかを決めて `codex_shared_hooks` も直す。一覧の名前が `settings.json` の hook に無ければ、登録せずに知らせる。
 Codex は信頼した hook だけを走らせる。信頼はスクリプトの中身ではなく、`hooks.json` の中の位置（イベントと、その中の組と hook の順番）と、
 matcher・コマンド・`statusMessage`・`timeout` といった登録の内容で覚える。登録が変わった hook は Codex で信頼し直すまで走らず、
@@ -403,6 +404,24 @@ PR と Issue の今の状態は `gh api graphql` で GitHub に聞く（5 秒で
 - 発言を広げた読み方そのもの。頼まれた Issue の中で、頼まれていない項目まで進めても、フックには見分けられない
 - `/orchestrate` を呼んでいないセッションでの、担当の外への書き込みと問い。「この PR をマージして」のように番号を言わずに
   頼まれて始まることが多く、会話記録からは対象が決まらない
+
+## 溜まったルールの棚卸し
+
+Claude Code が自分で決めたルールや、メモリに残した教訓は、条件が変わっても残って次の作業を縛る。`/rule-inventory` で見直す。
+
+| 対象                                                               | 見直し方                                                                                       |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| いまの会話で Claude が自分で決めたルール                           | `/rule-inventory 会話`。出どころごとに分け、自分で決めたもののうち要らないものを外す           |
+| 全プロジェクトのメモリと、セッション状態ファイルの「決まった前提」 | `/rule-inventory メモリ`。根拠に当たって残す・直す・移す・退避に分け、承認された分だけを変える |
+| `CLAUDE.md`・rules・skill の文面                                   | `/doctor prompt-audit`                                                                         |
+
+候補は `files/skills/rule-inventory/scripts/inventory.py` が集める。期限切れ、索引の漏れ、根拠を辿れないメモリ、名前の似た組、
+元のディレクトリが無くなった状態ファイルを JSON で出すだけで、記憶のファイルは書き換えない。要らないかどうかは機械では決まらないので、
+自動では消さない。
+
+`files/hooks/rule-inventory-notice.py` は、期限切れのメモリがあるか、最後の棚卸しから 30 日たつと、新しいセッションの開始時に画面で知らせる。
+知らせは 7 日に 1 回までで、Claude のコンテキストには入れない。時刻は `~/.local/state/rule-inventory/` に置く。
+会話の中のルールには自動のきっかけが無いので、長い作業の途中で動きが慎重すぎると感じたときに呼ぶ。
 
 ## AWS CLI
 

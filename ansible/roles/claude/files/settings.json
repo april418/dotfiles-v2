@@ -328,6 +328,11 @@
             "type": "command",
             "command": "$HOME/.claude/hooks/prune-evacuated.py",
             "statusMessage": "古い退避物を消しています"
+          },
+          {
+            "type": "command",
+            "command": "python3 $HOME/.claude/hooks/rule-inventory-notice.py",
+            "timeout": 10
           }
         ]
       }
