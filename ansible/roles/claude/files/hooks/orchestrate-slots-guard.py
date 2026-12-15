@@ -263,6 +263,11 @@ def refresh_prs(prs):
     return unread
 
 
+def unfinished(prs):
+    """最後に見たときに終わっていなかった PR の URL。"""
+    return [url for url, state in prs.items() if state not in ("MERGED", "CLOSED")]
+
+
 def open_prs(state):
     """開いたままの自分の PR のうち新しい MAX_LISTED 本の URL と注記の組と、全部の本数。状態を読めなかったものは、
     前に閉じていたと分かったもののほかは、落とさずに注記を付ける。"""
@@ -354,7 +359,7 @@ def check_stop(payload, state):
     asked, state["asked"] = state["asked"], False
     reply = payload.get("last_assistant_message") or ""
     start = NEW_START.search(reply) if state["calls"] else None
-    fresh = state["calls"] and any(url not in state["raised"] and s != "MERGED" for url, s in state["prs"].items())
+    fresh = state["calls"] and any(url not in state["raised"] for url in unfinished(state["prs"]))
     if not (slots or asked or start or fresh):
         return None, notice
     prs, count = open_prs(state)
@@ -367,8 +372,8 @@ def check_stop(payload, state):
     ):
         # 作ったばかりの PR は、点検で続けたターンの中で作ると枠の状態が変わらず、ここでしか挙がらない。
         parts = [describe(prs, count)] if state["calls"] else []
-    # 閉じた PR は入れない。開き直されたら、もう 1 度挙げる。
-    state["raised"] = list(prs)
+    # 一覧に入りきらない PR も入れる。残すと、ターンの終わりごとに GitHub に聞く。
+    state["raised"] = unfinished(state["prs"])
     parts = [part for part in [*parts, slots] if part]
     return "\n".join([*parts, REPLY]) if parts else None, notice
 

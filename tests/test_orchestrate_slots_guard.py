@@ -333,6 +333,16 @@ class SlotsGuardTest(unittest.TestCase):
         self.assertIn(url("acme/b#2"), context)
         self.assertNotIn('"a"', self.gh_calls()[-1])
 
+    def test_github_is_not_asked_when_nothing_new_can_be_listed(self):
+        """閉じた PR と、一覧に入りきらない PR が残っていても、ふつうのターンの終わりでは聞かない。"""
+        self.add(user(CALL), *created(*(f"acme/b#{n}" for n in range(1, 13))))
+        self.github({"acme/b#1": "CLOSED", **{f"acme/b#{n}": "OPEN" for n in range(2, 13)}})
+        self.assert_checked(self.stop(), 0)
+        calls = len(self.gh_calls())
+        for _ in range(2):
+            self.assertEqual(self.stop(last_assistant_message="デプロイが終わりました。"), {})
+        self.assertEqual(len(self.gh_calls()), calls)
+
     def test_github_failure_lists_pull_requests_as_unverified(self):
         self.add(user(CALL), *created("acme/b#2"))
         self.github(None)
