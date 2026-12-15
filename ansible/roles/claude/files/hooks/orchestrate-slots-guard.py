@@ -1,19 +1,21 @@
-"""始めた作業の残り（自分の PR と、空いた並列の枠）を、会話記録から拾ってモデルに点検させる。
+"""始めた作業の残りを点検させ、担当の外の作業と、返事の無い勧めの繰り返しを取り下げさせる。
 
-差し込む文は additionalContext で渡す。見るものは 3 つある。
+差し込む文は additionalContext で渡す。担当（自分で作った PR と Issue、着手の目印を付けた Issue、ユーザーが名指しした
+もの）は session_scope.py が会話記録から拾う。見るものは 5 つある。
 
-- 空いた枠（Stop）: /orchestrate を呼んだセッションで、走っている subagent が MIN_RUNNING 本を下回っていれば、
-  orchestrate skill の「空きを埋める」を確かめさせる。出せる作業が残っているかはこのスクリプトには分からないので、
-  決めるのはモデルに任せ、同じ状態では 1 回しか差し込まない。状態が変わったとみなすのは、走っている subagent の
-  顔ぶれが変わったときと、出せる作業が増えうることが起きたとき（PR のマージか Issue のクローズを流した、
-  AskUserQuestion で聞いた、ユーザーが着手や続行を促した、/orchestrate が呼び直された）である。ユーザーの発言を
-  すべて数えると、質問に答えただけのターンも続けさせるので、促す語のあるものだけを数える
-- 開いたままの自分の PR（Stop）: /orchestrate を呼んだセッションで、枠の点検の先頭に名指しで並べる。枠の状態が
-  同じでも、最終応答が自分の PR より先に新しい着手を勧めているか、まだ 1 度も挙げていない PR を名指ししていなければ、
-  並べて書き直させる
-- 残りを尋ねる発言（UserPromptSubmit と PostToolBatch）: 自分の PR と台帳の場所を渡し、広い検索より先に読ませる。
-  作業の途中に届いた発言は会話記録の queued_command の行でしか分からないので、ツールのバッチの後にも見る。行が
-  書かれるのがバッチの後になることがあり、そのときは次のバッチか Stop で渡す
+- 空いた枠（Stop）: /orchestrate を呼んだセッションで、走っている subagent が MIN_RUNNING 本を下回り、担当の Issue に、
+  返事や依存を待たずに動かせるものが走っている数より多く残っていれば、それを名指しして「空きを埋める」を確かめさせる。
+  枠が空いているだけでは差し込まない。何を出すかを書かずに埋めるよう促すと、頼まれていない作業を探し始める。
+  同じ状態では 1 回しか差し込まない。状態が変わったとみなすのは、走っている subagent の顔ぶれが変わったときと、
+  出せる作業が増えうることが起きたとき（マージかクローズを流した、AskUserQuestion で聞いた、着手の目印を付けた、
+  ユーザーが着手や続行を促した、/orchestrate が呼び直された）である
+- 担当の外の勧め（Stop）: 最終応答が、担当の外の PR や Issue の着手・マージ・クローズを勧めていれば、取り下げさせる
+- 繰り返し（Stop）: 最終応答が、断られた勧めか、MAX_PROPOSED 回書いても返事の無い勧めを、また並べていれば外させる
+- 開いたままの自分の PR（Stop）: まだ 1 度も挙げていない PR を並べる。最終応答が自分の PR より先に新しい着手を
+  勧めていれば、並べて書き直させる。繰り返しに当たるものは並べない
+- 残りを尋ねる発言（UserPromptSubmit と PostToolBatch）: 自分の PR、着手した Issue、台帳の場所を渡し、広い検索より先に
+  読ませる。作業の途中に届いた発言は会話記録の queued_command の行でしか分からないので、ツールのバッチの後にも見る。
+  行が書かれるのがバッチの後になることがあり、そのときは次のバッチか Stop で渡す
 
 /orchestrate を呼んだかは会話記録で決める。台帳は同じ cwd のほかのセッションにも見えるので根拠にしない。
 skill の frontmatter の hooks に登録すると、/resume で外れる。
@@ -22,48 +24,43 @@ skill の frontmatter の hooks に登録すると、/resume で外れる。
 import json
 import os
 import re
-import stat
-import subprocess
 import sys
-import tempfile
+
+sys.dont_write_bytecode = True
+
+import session_scope as ss
 
 # orchestrate の「並列の条件」の、同時に走らせる本数の下限。
 MIN_RUNNING = 3
+# 返事の無い同じ勧めを、最終応答に書いてよい回数。
+MAX_PROPOSED = 2
 EVENTS = {"Stop", "PostToolBatch", "UserPromptSubmit"}
-# Linux の /tmp はほかのユーザーと共有なので、uid を名前に入れ、自分だけが読み書きできるようにする。
-STATE_DIR = os.path.join(tempfile.gettempdir(), f"claude-orchestrate-slots-guard-{os.getuid()}")
 # background_tasks に載っていても、もう走っていないとみなす status。
 ENDED = {"completed", "failed", "killed", "stopped", "cancelled", "canceled"}
-COMMAND = re.compile(r"^\s*(?:<command-message>[^<]*</command-message>\s*)?<command-name>/?orchestrate</command-name>")
-PROGRESS = re.compile(r"\bgh\s+(?:(?:-R|--repo)[\s=]\S+\s+)?(?:pr\s+merge|issue\s+close)\b")
-GO_AHEAD = re.compile("着手|取りかか|進め|続け|再開")
-CREATE_PR = re.compile(r"\bgh\s+(?:(?:-R|--repo)[\s=]\S+\s+)?pr\s+(?:create|new)\b")
-# gh pr create は作った PR の URL だけを行の終わりに出す。案内や JSON の中の URL は行の途中にある。
-CREATED_URL = re.compile(r"(?:^|\s)(https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)\s*$", re.MULTILINE)
 # 最終応答で新しい作業を勧めるか聞くときの言い方。「着手しました」「着手の目印」のような報告は、同じ文が問いか
 # 勧めのときだけ数える。
 NEW_START = re.compile(
     r"着手[^。\n]*?(?:[？?]|ですか|ますか|ましょう|いいか|するか|作るか|進めるか|なら|おすすめ)|次の候補(?!は(?:無|な|あり?ま))"
 )
-# ユーザーが始めた作業の残りを尋ねるときの言い方。
-LEFTOVERS = re.compile(
-    "途中|残って|残してな|残り[はをのあ]|残件|放置|中途半端|どうなっ[たて]|やり残|やりかけ|終わって(?:い)?ない|忘れて(?:な|る|い)|未マージ"
-)
-# 貼り付けと通知はタグで囲まれ、ほかのセッションの発言はタグか PEER の書き出しで届く。
-TAGGED = re.compile(r"<([a-z][\w-]*)\b[^>]*>.*?</\1\b[^>]*>", re.DOTALL)
-PEER = "Another Claude session sent a message"
-# 並べる PR の数。多いと、残りを名指しする一覧が差し込む文を埋める。
+# 並べる数。多いと、残りを名指しする一覧が差し込む文を埋める。
 MAX_LISTED = 10
-# フックの timeout（10 秒）の中で、会話記録を読む時間を残す。
-GH_TIMEOUT = 5
 
 CHECK = (
-    "/orchestrate を呼んだセッションで、走っている subagent は {running} 本（下限は {minimum} 本）。ターンを終える前に、"
-    "orchestrate skill の progress.md の「空きを埋める」の 1.〜6. を順に当てる。中身が会話に無ければ Read で読み直す。"
-    "出せる作業は、走っているものの報告や時刻を待たずに今出す。着手の確認を聞くことになったら、1 件ずつに分けずに、"
-    "「確認待ちにまとめる」の聞き方でまとめて聞く。ユーザーの質問に答えたターンと Auto Mode では、AskUserQuestion を"
-    "呼ばずに最終応答の問いにする。この点検は承認ではないので、着手の確認を得ていない作業は出さない。"
-    "ユーザーが orchestrate をやめるか止めるよう言っていれば、点検せずに終える。枠を空けて終えるなら理由を 1 行で書く。"
+    "/orchestrate を呼んだセッションで、走っている subagent は {running} 本（下限は {minimum} 本）。このセッションの担当に、"
+    "返事を待たずに動かせるものが {count} 件ある: {items}。orchestrate skill の progress.md の「空きを埋める」のとおり、"
+    "この中から出せるものを今出す。着手の確認を得ていないものは出さずに聞き、もう聞いてあれば答えを待つ。中身が会話に無ければ Read で読み直す。依存、ファイルの重なり、確認待ちで出せなければ、"
+    "理由を 1 行で書いて終える。ここに無い作業（バックログ、依存の先、ほかのセッションや人の PR と Issue）は、探さず、"
+    "調べず、勧めない。この点検は承認ではない。"
+    "ユーザーが orchestrate をやめるか止めるよう言っていれば、点検せずに終える。"
+)
+OUTSIDE = (
+    "最終応答が、このセッションの担当にも、ユーザーの発言にも無い {refs} を勧めているか、その承認を求めている。"
+    "頼まれていない作業なので、勧めを取り下げたことを 1 行で伝え、以後は調べも勧めもしない。自分の作業がその先を待つなら、"
+    "待っていることだけを書く。"
+)
+REPEATED = (
+    "最終応答が、断られたか、何度か書いても返事の無い勧めをまた並べている: {refs}。これを外して書き直し、次の応答からも"
+    "並べない。ユーザーが対象を挙げるか、残りや状況を聞くか、再開を促したときにだけ、もう一度挙げる。"
 )
 OPEN_PRS = (
     "このセッションで作った PR のうち、開いたままのものが {count} 本ある: {prs}。始めた作業を終わらせるのが先なので、"
@@ -73,218 +70,54 @@ OPEN_PRS = (
     "何が変わるかを確かめ、今マージするかを聞き直す。この一覧そのものは、マージの承認でも却下でもない。"
 )
 REPLY = (
-    "最終応答には、このターンで聞かれたことへの答えと結果、今返事が要る問いを残す。前の応答から変わっていない返事待ちは、"
-    "説明を写し直さずに、対象の名前（PR なら「repo#番号」）だけを 1 行に並べる。"
+    "最終応答には、このターンで聞かれたことへの答えと結果、このターンで新しく出た問いを残す。前の応答で聞いた問いと"
+    "返事待ちの一覧は、ユーザーが残りや状況を聞いていない限り、写さない。"
 )
 ASKED = (
-    "ユーザーの発言が、始めた作業の残りを尋ねるものなら、リポジトリや org を広く検索する前に、自分の記録で答える。"
-    "下の PR の一覧と、{ledgers}の確認待ち・未回答・残りと、そこにある Issue の状況のコメントを読み、分かった残りを先に"
-    "伝える。記録に無いものを探すのはその後にする。尋ねるものでなければ、発言のとおりに進める。"
+    "ユーザーの発言が、始めた作業の残りや状況を尋ねるものなら、このセッションの担当の話として受け取り、リポジトリや org を"
+    "広く検索する前に、自分の記録で答える。下の PR と Issue の一覧と、{ledgers}の確認待ち・未回答・残りと、そこにある "
+    "Issue の状況のコメントを読み、分かった残りを先に伝える。記録に無いものを探すのはその後にする。尋ねるものでなければ、"
+    "発言のとおりに進める。"
 )
 NO_PRS = "このセッションで作った PR に、開いたままのものは無い。"
-
-
-def private_dir(path):
-    os.makedirs(path, mode=0o700, exist_ok=True)
-    st = os.lstat(path)
-    # 同じ名前をほかのユーザーが先に作っていたら、その中には書かない。
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-        raise PermissionError(f"{path} が自分のディレクトリではない")
-    return path
-
-
-def state_path(session_id):
-    return os.path.join(private_dir(STATE_DIR), re.sub(r"[^A-Za-z0-9-]", "_", session_id) + ".json")
+CLAIMED = "着手の目印を付けたまま開いている Issue: {items}。"
 
 
 def new_state():
-    return {
-        "offset": 0,
-        "calls": 0,
-        "progress": 0,
-        "checked": None,
-        "creating": [],
-        "prs": {},
-        "raised": [],
-        "asked": False,
-    }
+    # checked は最後に点検させた状態、raised は差し込む文か最終応答で 1 度は挙げた PR、answered は応じ終えた途中の
+    # 発言の位置、turn は最後に見た発言の番号、proposed は「動詞 対象」ごとの、ユーザーが挙げてから最終応答に書いた回数
+    return {"checked": None, "raised": [], "answered": None, "proposed": {}, "turn": None}
 
 
-def load_state(session_id):
-    """offset は会話記録を読み終えた位置、calls は /orchestrate の回数、progress は出せる作業が増えうることが
-    起きた回数、checked は最後に点検させた状態、creating は結果を待っている gh pr create の tool_use の id、
-    prs はこのセッションで作った PR の URL と最後に見た状態、raised は差し込む文か最終応答で 1 度は挙げた PR、asked は残りを尋ねる途中の発言にまだ応じていないか。"""
-    state = new_state()
-    try:
-        with open(state_path(session_id), encoding="utf-8") as f:
-            saved = json.load(f)
-    except (FileNotFoundError, ValueError):
-        return state
-    # 項目の足りない状態は、前の形のスクリプトが書いたもの。続きから読むと、それまでに作った PR を拾えない。
-    return saved if isinstance(saved, dict) and saved.keys() == state.keys() else state
+def pr_url(ref):
+    return ss.ref_url(ref).replace("/issues/", "/pull/")
 
 
-def save_state(session_id, state):
-    path = state_path(session_id)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".state-")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(state, f)
-    os.replace(tmp, path)
+def unfinished(prs, seen):
+    """最後に見たときに終わっていなかった PR。"""
+    return [ref for ref in prs if seen.get(ref) not in ("MERGED", "CLOSED")]
 
 
-def is_call(entry):
-    """ユーザーが /orchestrate を打った行か。貼り付けた会話記録の中の同じ文字列は数えない。"""
-    content = (entry.get("message") or {}).get("content")
-    return entry.get("type") == "user" and isinstance(content, str) and bool(COMMAND.match(content))
+def open_prs(session_id, scope, hidden=(), claimed=()):
+    """開いたままの自分の PR のうち新しい MAX_LISTED 本と注記の組、全部の本数、一緒に聞いた claimed の今の状態。
 
-
-def text_of(content):
-    if isinstance(content, list):
-        return "\n".join(str(c.get("text")) for c in content if isinstance(c, dict) and c.get("type") == "text")
-    return content if isinstance(content, str) else ""
-
-
-def human_text(entry):
-    """ターンの始めにユーザーが打った発言。subagent の報告と通知も type は user なので、origin で分ける。"""
-    if entry.get("type") != "user" or (entry.get("origin") or {}).get("kind") != "human" or is_call(entry):
-        return ""
-    return text_of((entry.get("message") or {}).get("content"))
-
-
-def queued_text(entry):
-    """作業の途中に届いたユーザーの発言。"""
-    attachment = entry.get("attachment")
-    if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
-        return ""
-    return text_of(attachment.get("prompt")) if (attachment.get("origin") or {}).get("kind") == "human" else ""
-
-
-def asks_leftovers(text):
-    return not text.lstrip().startswith(PEER) and bool(LEFTOVERS.search(TAGGED.sub(" ", text)))
-
-
-def read_tools(entry, state):
-    """ツールの呼び出しと結果から、出せる作業が増えうることの数と、作った PR を state に足す。"""
-    content = (entry.get("message") or {}).get("content")
-    if not isinstance(content, list):
-        return
-    for c in content:
-        if not isinstance(c, dict):
-            continue
-        if entry.get("type") == "assistant" and c.get("type") == "tool_use":
-            command = str((c.get("input") or {}).get("command") or "") if c.get("name") == "Bash" else ""
-            state["progress"] += c.get("name") == "AskUserQuestion" or bool(PROGRESS.search(command))
-            if CREATE_PR.search(command):
-                state["creating"].append(c.get("id"))
-        elif (
-            entry.get("type") == "user" and c.get("type") == "tool_result" and c.get("tool_use_id") in state["creating"]
-        ):
-            state["creating"].remove(c["tool_use_id"])
-            # 長い結果は、会話に見せた分が途中で切れる。全文は toolUseResult の stdout にある。
-            full = entry.get("toolUseResult")
-            output = [text_of(c.get("content")), str(full.get("stdout") or "") if isinstance(full, dict) else ""]
-            for url in CREATED_URL.findall("\n".join(output)):
-                state["prs"].setdefault(url, None)
-
-
-def scan(path, state):
-    """会話記録の続きを読み、state を進める。
-
-    会話記録は 100 MB を超えることがあり、毎回頭から読むと遅いので、前に読み終えた位置から読む。
+    状態を読めなかった PR は、前に閉じていたと分かったもののほかは、落とさずに注記を付ける。
     """
-    with open(path, "rb") as f:
-        size = f.seek(0, os.SEEK_END)
-        if size < state["offset"]:
-            # 短くなったなら書き直されているので、頭から数え直す。作った PR は、残った行に無くても開いたままでありうる。
-            state.update({**new_state(), **{k: state[k] for k in ("checked", "prs", "raised")}})
-        f.seek(state["offset"])
-        for raw in f:
-            # 書きかけの行は次に読む。
-            if not raw.endswith(b"\n"):
-                break
-            state["offset"] += len(raw)
-            if (
-                b'"human"' not in raw
-                and b"orchestrate</command-name>" not in raw
-                and b'"tool_use"' not in raw
-                and not any(str(i).encode() in raw for i in state["creating"])
-            ):
-                continue
-            try:
-                entry = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(entry, dict) or entry.get("isSidechain"):
-                continue
-            state["calls"] += is_call(entry)
-            state["progress"] += bool(GO_AHEAD.search(human_text(entry)))
-            if human_text(entry):
-                # 前のターンの途中に届いた問いは、もう応じ終えている。
-                state["asked"] = False
-            state["asked"] = state["asked"] or asks_leftovers(queued_text(entry))
-            read_tools(entry, state)
-
-
-def refresh_prs(prs):
-    """マージされていない PR の状態を GitHub に 1 回で聞いて prs に書き、状態を読めなかった URL を返す。
-
-    ユーザーやほかのセッションもマージし、自分のマージもループの変数で打つことがあるので、会話記録のコマンドからは
-    決めない。閉じた PR は開き直せるので聞き直す。
-    """
-    urls = [url for url, state in prs.items() if state != "MERGED"]
-    if not urls:
-        return []
-    fields = []
-    for i, url in enumerate(urls):
-        owner, repo, _, number = url.split("/")[3:]
-        fields.append(
-            f'p{i}: repository(owner: "{owner}", name: "{repo}") {{ pullRequest(number: {number}) {{ state isDraft }} }}'
-        )
-    try:
-        result = subprocess.run(
-            ["gh", "api", "graphql", "--hostname", "github.com", "-f", "query=query { " + " ".join(fields) + " }"],
-            check=False,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=GH_TIMEOUT,
-        )
-        # 読めないリポジトリが混ざると終了コードは 1 だが、ほかの PR の分は data に入る。
-        data = json.loads(result.stdout).get("data") or {}
-    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
-        data = {}
-    unread = []
-    for i, url in enumerate(urls):
-        pr = (data.get(f"p{i}") or {}).get("pullRequest")
-        if pr:
-            prs[url] = "DRAFT" if pr["state"] == "OPEN" and pr["isDraft"] else pr["state"]
-        else:
-            unread.append(url)
-    return unread
-
-
-def unfinished(prs):
-    """最後に見たときに終わっていなかった PR の URL。"""
-    return [url for url, state in prs.items() if state not in ("MERGED", "CLOSED")]
-
-
-def open_prs(state):
-    """開いたままの自分の PR のうち新しい MAX_LISTED 本の URL と注記の組と、全部の本数。状態を読めなかったものは、
-    前に閉じていたと分かったもののほかは、落とさずに注記を付ける。"""
-    unread = refresh_prs(state["prs"])
+    before = ss.last_seen(session_id)
+    infos = ss.refresh(session_id, [*scope["prs"], *claimed], comments=claimed)
     notes = {}
-    for url, status in state["prs"].items():
-        if url in unread and status != "CLOSED":
-            notes[url] = "（状態を確かめられなかった）"
-        elif status in ("OPEN", "DRAFT"):
-            notes[url] = "（下書き）" if status == "DRAFT" else ""
-    return dict(list(notes.items())[-MAX_LISTED:]), len(notes)
+    for ref in scope["prs"]:
+        state = infos[ref]["state"] if ref in infos else ""
+        if ref in hidden or state in ("MERGED", "CLOSED", "MISSING") or (not state and before.get(ref) == "CLOSED"):
+            continue
+        notes[ref] = {"DRAFT": "（下書き）", "OPEN": ""}.get(state, "（状態を確かめられなかった）")
+    return dict(list(notes.items())[-MAX_LISTED:]), len(notes), infos
 
 
 def describe(prs, count):
     if not prs:
         return ""
-    listed = "、".join(url + note for url, note in prs.items())
+    listed = "、".join(pr_url(ref) + note for ref, note in prs.items())
     more = f"、ほか {count - len(prs)} 本" if count > len(prs) else ""
     unread = any("確かめ" in note for note in prs.values())
     return OPEN_PRS.format(count=count, prs=listed + more) + (
@@ -295,13 +128,13 @@ def describe(prs, count):
 def unnamed(text, prs):
     """text が名指ししていない PR。「repo#番号」「#番号」「PR 番号」、URL のどれでも名指しとみなす。"""
     missing = []
-    for url in prs:
-        _, repo, _, number = url.split("/")[3:]
-        repo = re.escape(repo)
+    for ref in prs:
+        path, number = ref.rsplit("#", 1)
+        repo = re.escape(path.split("/")[1])
         # \w は日本語の文字にも当たるので、「残りの#2」を落とさないよう英数字だけを並べる。
         name = rf"(?<![A-Za-z0-9_.-])(?:{repo}#|(?:PR ?)?#|PR ?){number}(?!\d)|/{repo}/pull/{number}(?!\d)"
         if not re.search(name, text):
-            missing.append(url)
+            missing.append(ref)
     return missing
 
 
@@ -313,13 +146,20 @@ def ledgers(payload):
     return [path for path in [*paths, os.path.join(cwd, ".orchestrate-ledger.md")] if os.path.isfile(path)]
 
 
-def answer_leftovers(payload, prs, count):
-    """残りを尋ねる発言に応じて差し込む文。"""
+def answer_leftovers(payload, scope):
+    """残りを尋ねる発言に応じて差し込む文の並びと、開いたままの PR。"""
+    session_id = payload["session_id"]
     paths = "、".join(ledgers(payload))
-    where = (
-        f"判断ログと台帳（{paths}）のうちこのセッション（{payload['session_id']}）の節" if paths else "会話の中の記録"
-    )
-    return [ASKED.format(ledgers=where), describe(prs, count) or NO_PRS]
+    where = f"判断ログと台帳（{paths}）のうちこのセッション（{session_id}）の節" if paths else "会話の中の記録"
+    held = [ref for ref, on in scope["claimed"].items() if on]
+    prs, count, infos = open_prs(session_id, scope, claimed=held)
+    items = []
+    for ref in held:
+        if ref not in infos or infos[ref]["state"] == "OPEN":
+            note = ss.progress_note(session_id, infos[ref]) if ref in infos else "状態を確かめられなかった"
+            items.append(f"{ref}（{note}）" if note else ref)
+    parts = [ASKED.format(ledgers=where), describe(prs, count) or NO_PRS]
+    return parts + ([CLAIMED.format(items="、".join(items[-MAX_LISTED:]))] if items else []), prs
 
 
 def running_subagents(tasks):
@@ -329,8 +169,8 @@ def running_subagents(tasks):
     )
 
 
-def check_slots(payload, state):
-    """枠の点検の文と、ユーザーへの知らせの組。"""
+def idle_slots(payload, state, scope):
+    """前の点検から状態が変わって枠が空いているときの走っている subagent（ほかは None）と、ユーザーへの知らせの組。"""
     tasks = payload.get("background_tasks")
     if not isinstance(tasks, list) or not all(isinstance(t, dict) for t in tasks):
         notice = None
@@ -339,63 +179,109 @@ def check_slots(payload, state):
         state["checked"] = "unknown"
         return None, notice
     running = running_subagents(tasks)
-    now = [running, state["progress"], state["calls"]]
-    if payload.get("stop_hook_active") or len(running) >= MIN_RUNNING:
-        # 点検で続けたターンを、もう一度は続けさせない。枠が埋まっているときも含めて今の状態を記録し、
-        # ここから subagent が終わって前と同じ顔ぶれに戻っても、変わったとみなせるようにする。
-        state["checked"] = now
-        return None, None
-    if now == state["checked"]:
-        return None, None
+    now = [running, scope["progress"], scope["calls"]]
+    # 点検で続けたターンを、もう一度は続けさせない。枠が埋まっているときも含めて今の状態を記録し、
+    # ここから subagent が終わって前と同じ顔ぶれに戻っても、変わったとみなせるようにする。
+    idle = now != state["checked"] and not payload.get("stop_hook_active") and len(running) < MIN_RUNNING
     state["checked"] = now
-    return CHECK.format(running=len(running), minimum=MIN_RUNNING), None
+    return (running if idle else None), None
 
 
-def check_stop(payload, state):
+def stale_proposals(found, state, scope, cwd, heard):
+    """前に断られたか、MAX_PROPOSED 回書いて返事の無い勧めの対象。書いた回数も進める。"""
+    stale = []
+    keys = dict.fromkeys(f"{verb} {ref}" for verb, refs in found for ref in ss.complete(scope, refs, cwd))
+    # 同じ対象を「repo#番号」と URL の両方で書いた行は、1 つに数える。
+    keys = [
+        k for k in keys if "/" in k or not any(o != k and o.split()[0] == k.split()[0] and _same(o, k) for o in keys)
+    ]
+    for key in keys:
+        ref = key.split(" ", 1)[1]
+        named = heard and (ss.known(ref, scope["latest"]) or scope["resume"])
+        times = state["proposed"].get(key, 0)
+        declined = any(d.split()[0] == key.split()[0] and _same(d, key) for d in scope["declined"])
+        if not named and (declined or times >= MAX_PROPOSED):
+            stale.append(ref)
+        state["proposed"][key] = times + 1
+    return list(dict.fromkeys(stale))
+
+
+def _same(a, b):
+    return ss.same(a.split(" ", 1)[1], b.split(" ", 1)[1])
+
+
+def check_stop(payload, state, scope):
     """ターンの終わりに差し込む文と、ユーザーへの知らせの組。"""
-    slots, notice = check_slots(payload, state) if state["calls"] else (None, None)
+    session_id, calls, cwd = payload["session_id"], scope["calls"], payload.get("cwd") or "."
+    idle, notice = idle_slots(payload, state, scope) if calls else (None, None)
+    reply = payload.get("last_assistant_message") or ""
+    found = ss.reply_proposals(reply) if calls else []
+    # ユーザーが対象を挙げるか、残りを聞くか、再開を促したら、次の 1 回だけ聞き直してよい。その後は、subagent の報告で
+    # 始まるターンの分も数える。
+    heard = scope["turn"] != state["turn"]
+    state["turn"] = scope["turn"]
+    if heard:
+        kept = {} if scope["resume"] else state["proposed"]
+        state["proposed"] = {k: n for k, n in kept.items() if not ss.known(k.split(" ", 1)[1], scope["latest"])}
+    stale = stale_proposals(found, state, scope, cwd, heard)
     if payload.get("stop_hook_active"):
         return None, notice
-    asked, state["asked"] = state["asked"], False
-    reply = payload.get("last_assistant_message") or ""
-    start = NEW_START.search(reply) if state["calls"] else None
-    fresh = state["calls"] and any(url not in state["raised"] for url in unfinished(state["prs"]))
-    if not (slots or asked or start or fresh):
-        return None, notice
-    prs, count = open_prs(state)
-    missing = unnamed(reply, prs)
-    parts = []
-    if asked and missing:
-        parts = answer_leftovers(payload, prs, count)
-    elif (
-        slots or (start and unnamed(reply[: start.start()], prs)) or any(url not in state["raised"] for url in missing)
-    ):
-        # 作ったばかりの PR は、点検で続けたターンの中で作ると枠の状態が変わらず、ここでしか挙がらない。
-        parts = [describe(prs, count)] if state["calls"] else []
+    asked = scope["asked_at"] is not None and scope["asked_at"] != state["answered"]
+    state["answered"] = scope["asked_at"]
+    foreign = list(dict.fromkeys(r for _, refs in ss.outside_proposals(scope, found, cwd) for r in refs))
+    # 着手の確認を聞いて答えを待っているものは、まだ出せない。
+    waiting = [k.split(" ", 1)[1] for k in state["proposed"] if k.startswith(("着手 ", "作業 ", "返事 "))]
+    waiting += ss.complete(scope, [r for verb, refs in scope["offered"] if verb in ("着手", "作業") for r in refs], cwd)
+    candidates = ss.movable_candidates(scope, waiting) if idle is not None and not scope["paused"] else []
+    start = NEW_START.search(reply) if calls else None
+    pending = unfinished(scope["prs"], ss.last_seen(session_id)) if calls else []
+    fresh = [ref for ref in pending if ref not in state["raised"]]
+    parts = [OUTSIDE.format(refs="、".join(foreign))] if foreign else []
+    repeated = [r for r in stale if not ss.known(r, foreign)]
+    parts += [REPEATED.format(refs="、".join(repeated))] if repeated else []
+    if asked:
+        more, prs = answer_leftovers(payload, scope)
+        if unnamed(reply, prs):
+            parts += more
+            start = None
+    if candidates or start or fresh:
+        # 何度も挙げて返事の無い PR は、新しい着手より先でも、もう並べさせない。
+        hidden = [r for r in scope["prs"] if ss.known(r, stale)]
+        prs, count, infos = open_prs(session_id, scope, hidden, candidates)
+        before = unnamed(reply[: start.start()], prs) if start else []
+        new = [ref for ref in unnamed(reply, prs) if ref not in state["raised"]]
+        if (before or new) and ASKED[:10] not in "".join(parts):
+            parts.append(describe(prs, count))
+        items = ss.movable(session_id, scope, infos, candidates) if candidates else {}
+        # 走っている subagent は、それぞれ担当の 1 件を進めているとみなす。
+        if len(items) > len(idle or []):
+            listed = "、".join(f"{ref}（{note}）" for ref, note in list(items.items())[:MAX_LISTED])
+            parts.append(CHECK.format(running=len(idle), minimum=MIN_RUNNING, count=len(items), items=listed))
     # 一覧に入りきらない PR も入れる。残すと、ターンの終わりごとに GitHub に聞く。
-    state["raised"] = unfinished(state["prs"])
-    parts = [part for part in [*parts, slots] if part]
+    state["raised"] = unfinished(scope["prs"], ss.last_seen(session_id)) if calls else []
     return "\n".join([*parts, REPLY]) if parts else None, notice
 
 
 def check(payload):
     """差し込む文と、ユーザーへの知らせの組。"""
-    event = payload["hook_event_name"]
-    state = load_state(payload["session_id"])
+    event, session_id = payload["hook_event_name"], payload["session_id"]
     try:
-        scan(payload.get("transcript_path") or "", state)
+        scope = ss.read_scope(session_id, payload.get("transcript_path") or "")
     except FileNotFoundError:
         return None, None
+    state = ss.load_json(session_id, "slots", new_state())
     context = notice = None
     if event == "Stop":
-        context, notice = check_stop(payload, state)
+        context, notice = check_stop(payload, state, scope)
     else:
-        asked = state["asked"] if event == "PostToolBatch" else asks_leftovers(payload.get("prompt") or "")
-        state["asked"] = False
+        asked = scope["asked_at"] is not None and scope["asked_at"] != state["answered"]
+        state["answered"] = scope["asked_at"]
+        if event == "UserPromptSubmit":
+            asked = ss.asks_leftovers(payload.get("prompt") or "")
         # このセッションの作業の記録が無ければ、渡すものが無い。
-        if asked and (state["calls"] or state["prs"]):
-            context = "\n".join(answer_leftovers(payload, *open_prs(state)))
-    save_state(payload["session_id"], state)
+        if asked and (scope["calls"] or scope["prs"]):
+            context = "\n".join(answer_leftovers(payload, scope)[0])
+    ss.save_json(session_id, "slots", state)
     return context, notice
 
 
