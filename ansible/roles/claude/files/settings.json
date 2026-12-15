@@ -243,6 +243,11 @@
             "type": "command",
             "command": "python3 $HOME/.claude/hooks/orchestrate-slots-guard.py",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 $HOME/.claude/hooks/claim-evidence-guard.py",
+            "timeout": 10
           }
         ]
       }
@@ -269,6 +274,11 @@
           {
             "type": "command",
             "command": "python3 $HOME/.claude/hooks/orchestrate-slots-guard.py",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 $HOME/.claude/hooks/claim-evidence-guard.py",
             "timeout": 10
           }
         ]

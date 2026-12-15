@@ -44,7 +44,7 @@ codex_shared_skill_paths: "{{ dict(codex_shared_skills | zip(codex_shared_skills
 # claude ロールが ~/.claude/settings.json に重ねる hook の登録。Codex の hooks.json もここから作る。
 codex_claude_hooks: "{{ (lookup('ansible.builtin.file', role_path + '/../claude/files/settings.json') | from_json).hooks }}"
 # Claude Code の hook のうち、Codex にも登録するもの。コマンドの先頭の語のファイル名で選ぶ。
-# reply-language-guard.py と orchestrate-slots-guard.py は Claude Code の会話記録の形を読むので入れない。
+# reply-language-guard.py・orchestrate-slots-guard.py・claim-evidence-guard.py は Claude Code の会話記録の形を読むので入れない。
 # orchestrate-slots-guard.py が点検する orchestrate skill も、Codex には見せていない。
 codex_shared_hooks:
   - dotfiles

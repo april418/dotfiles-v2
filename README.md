@@ -105,8 +105,8 @@ Claude Code の skill を足したり改名したり消したりしたら、Code
 `~/.codex/hooks.json`（`CODEX_HOME` があればその下）に登録する。登録は `ansible/roles/claude/files/settings.json` の `hooks` から作り、
 コマンドは `claude` ロールが置いた `~/.claude/hooks/` のスクリプトをそのまま指すので、スクリプトの更新は Codex にも届く。
 Codex はシェルのツールを `Bash` という名前で hook に渡すので、matcher も Claude Code と同じものが当たる。
-`reply-language-guard.py` は Claude Code の会話記録の形を読むので、`orchestrate-slots-guard.py` は Codex に見せない
-`orchestrate` の点検なので入れていない。hook を足したり改名したりしたら、
+`reply-language-guard.py` と `claim-evidence-guard.py` は Claude Code の会話記録の形を読むので、`orchestrate-slots-guard.py` は
+Codex に見せない `orchestrate` の点検なので入れていない。hook を足したり改名したりしたら、
 Codex に登録するかを決めて `codex_shared_hooks` も直す。一覧の名前が `settings.json` の hook に無ければ、登録せずに知らせる。
 Codex は信頼した hook だけを走らせる。信頼はスクリプトの中身ではなく、`hooks.json` の中の位置（イベントと、その中の組と hook の順番）と、
 matcher・コマンド・`statusMessage`・`timeout` といった登録の内容で覚える。登録が変わった hook は Codex で信頼し直すまで走らず、
@@ -220,6 +220,19 @@ Claude Code はこのディレクトリを写さずにその場で読むので�
 lint の辞書に無い語（LLM の context を指す「文脈」、区分を指す「帯」など）は、全プロジェクトで見るよう
 `files/hooks/yomiyasu-words/flag-patterns.txt` に書く。yomiyasu は 1 つのフォルダしか読まないので、フックがプロジェクトの一覧に重ねて渡す。
 この一覧はフックの中でだけ効き、`/yomiyasu` で推敲するときの lint には入らない。プラグインが無いときは英語の検査だけをする。
+
+何も調べていないのに「確かめました」と書き出した応答は、フック `files/hooks/claim-evidence-guard.py` が見つけて訂正させる。
+対象は、書き出しの文が「確かめました」「確認しました」などと言い切っていて、ユーザーの発言の後に調べた結果がまだ 1 つも
+返っていないものである。ツールの前の一文なら次の本文で訂正させ（`PostToolBatch`）、最終応答なら書き直させる（`Stop`）。
+進行表の更新や `AskUserQuestion` の結果は調べた結果に数えない。次のものは見つけられない。
+
+- 調べた結果が 1 つでも返った後の「確かめました」。その結果が裏付けになるかは、フックには分からない
+- 「確かめた」と言わずに、調べていないことを事実として書いた文
+- 書き出しより後ろの文と、会話記録で thinking の要約に置き換わった一文
+
+フックが走るのは、文が画面に出た後である。画面の文を差し替える `MessageDisplay` は使っていない。会話記録には元の文が残り、
+デスクトップアプリは書きかけの文も受け取る設定で Claude Code を起動しているので、画面に出る前には止められない見込みである（未検証）。
+キャラクターの例文の書き出しは応答に写りやすいので、`files/characters/` の例文も「確かめました」で始めない。これはテストが確かめる。
 
 `/orchestrate` を呼んだセッションが並列の枠を空けたままターンを終えないよう、フック `files/hooks/orchestrate-slots-guard.py` が
 ターンの終わり（`Stop`）に走っている subagent を数える。3 本を下回っていれば、次の作業を出したか、着手の確認を聞いたかを
