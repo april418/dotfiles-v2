@@ -105,7 +105,8 @@ Claude Code の skill を足したり改名したり消したりしたら、Code
 `~/.codex/hooks.json`（`CODEX_HOME` があればその下）に登録する。登録は `ansible/roles/claude/files/settings.json` の `hooks` から作り、
 コマンドは `claude` ロールが置いた `~/.claude/hooks/` のスクリプトをそのまま指すので、スクリプトの更新は Codex にも届く。
 Codex はシェルのツールを `Bash` という名前で hook に渡すので、matcher も Claude Code と同じものが当たる。
-`reply-language-guard.py` は Claude Code の会話記録の形を読むので入れていない。hook を足したり改名したりしたら、
+`reply-language-guard.py` は Claude Code の会話記録の形を読むので、`orchestrate-slots-guard.py` は Codex に見せない
+`orchestrate` の点検なので入れていない。hook を足したり改名したりしたら、
 Codex に登録するかを決めて `codex_shared_hooks` も直す。一覧の名前が `settings.json` の hook に無ければ、登録せずに知らせる。
 Codex は信頼した hook だけを走らせる。信頼はスクリプトの中身ではなく、`hooks.json` の中の位置（イベントと、その中の組と hook の順番）と、
 matcher・コマンド・`statusMessage`・`timeout` といった登録の内容で覚える。登録が変わった hook は Codex で信頼し直すまで走らず、
@@ -219,6 +220,17 @@ Claude Code はこのディレクトリを写さずにその場で読むので�
 lint の辞書に無い語（LLM の context を指す「文脈」、区分を指す「帯」など）は、全プロジェクトで見るよう
 `files/hooks/yomiyasu-words/flag-patterns.txt` に書く。yomiyasu は 1 つのフォルダしか読まないので、フックがプロジェクトの一覧に重ねて渡す。
 この一覧はフックの中でだけ効き、`/yomiyasu` で推敲するときの lint には入らない。プラグインが無いときは英語の検査だけをする。
+
+`/orchestrate` を呼んだセッションが並列の枠を空けたままターンを終えないよう、フック `files/hooks/orchestrate-slots-guard.py` が
+ターンの終わり（`Stop`）に走っている subagent を数える。3 本を下回っていれば、次の作業を出したか、着手の確認を聞いたかを
+確かめる一文を差し込んで続けさせる。`/orchestrate` を呼んでいないセッションでは何もしない。
+
+出せる作業が残っているかはフックには分からないので、同じ状態では 1 回しか差し込まない。差し込んで続けたターンの終わりにも
+差し込まない。次のどれかが起きると、もう一度差し込む。
+
+- 走っている subagent が変わった
+- 出せる作業が増えうることが起きた（PR のマージ、Issue のクローズ、`AskUserQuestion`、ユーザーの「着手」「続けて」などの発言、
+  `/orchestrate` の呼び直し）
 
 プレイブックはプラグインを取得しない。宣言を読んだ Claude Code が、セッションの開始後にマーケットプレイスを
 登録して（github のものはクローンして）プラグインを取得する。宣言だけの状態では、マーケットプレイスがまだ登録されて
