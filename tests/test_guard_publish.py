@@ -46,6 +46,10 @@ class PublishTest(GuardTest):
 
     def publish(self):
         self.git("remote", "add", "origin", "git@github.com:octocat/tool.git")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def commit_as(self, address):
+        self.git("-c", f"user.email={address}", "commit", "-q", "--allow-empty", "-m", "x")
 
     def record(self, name="Read", agent="", **given):
         block = {"type": "tool_use", "id": "t", "name": name, "input": given}
@@ -227,6 +231,128 @@ class PublishTest(GuardTest):
         self.transcript.unlink()
         self.assert_asked("git push", says="確かめられなかった")
 
+    def test_address_new_to_the_public_history_is_asked(self):
+        self.publish()
+        self.commit_as("someone@example.com")
+        self.commit_as("1+someone@users.noreply.github.com")
+        self.assert_passed("git push", "git push -u origin main", "git push origin HEAD:x", 'git push origin "$B"')
+        self.git("branch", "clean")
+        self.commit_as("someone@work.example")
+        self.assert_asked(
+            "git push",
+            "git push -u origin main",
+            "git push origin +HEAD:x",
+            'git push origin "$B"',
+            "git push --all",
+            "git push https://github.com/octocat/tool.git main",
+            says="someone@work.example",
+        )
+        self.assert_passed(
+            "git push origin clean", "git push origin :old", "git push --dry-run", "git push ../mirror.git"
+        )
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.commit_as("someone@work.example")
+        self.assert_passed("git push")
+
+    def test_rewritten_author_still_checks_the_committer(self):
+        self.publish()
+        self.git(
+            *("-c", "user.email=someone@work.example", "commit", "-q", "--allow-empty", "-m", "x"),
+            *("--author", "Someone <someone@example.com>"),
+        )
+        self.assert_asked("git push", says="someone@work.example")
+
+    def test_address_of_a_commit_made_by_the_same_command_is_asked(self):
+        self.publish()
+        self.assert_passed("git commit -qam x && git push")
+        self.assert_asked(
+            "git -c user.email=someone@work.example commit -qam x && git push",
+            "git commit -qam x --author='A <someone@work.example>' && git push",
+            "git commit -qam x --author 'A <someone@work.example>' && git push",
+            says="someone@work.example",
+        )
+        self.git("config", "user.email", "someone@work.example")
+        self.assert_passed("git push")
+        self.assert_asked("git commit -qam x && git push", says="someone@work.example")
+
+    def test_address_known_only_to_a_private_remote_is_asked(self):
+        self.publish()
+        self.commit_as("someone@work.example")
+        self.git("remote", "add", "upstream", "https://github.com/octocat/lib.git")
+        self.git("update-ref", "refs/remotes/upstream/main", "HEAD")
+        self.assert_passed("git push")
+        self.git("remote", "set-url", "upstream", "https://github.com/acme/app.git")
+        self.assert_asked("git push", says="someone@work.example")
+        self.assert_passed("git push upstream main")
+
+        self.git("remote", "set-url", "--push", "upstream", "https://github.com/octocat/lib.git")
+        self.assert_asked("git push upstream main", says="someone@work.example")
+
+    def test_commits_that_cannot_be_pinned_down_are_looked_for_everywhere(self):
+        self.publish()
+        self.git("branch", "other")
+        self.assert_passed("git switch other && git push", "git push origin :", 'git push origin "$B"')
+        self.git("switch", "-q", "other")
+        self.commit_as("someone@work.example")
+        self.git("tag", "v1")
+        self.git("switch", "-q", "main")
+        self.assert_passed("git push", "git push origin main")
+        self.assert_asked(
+            "git switch other && git push -u origin HEAD",
+            "git checkout other && git push",
+            "git cherry-pick other && git push",
+            "git reset --hard other && git push",
+            "git push origin 'refs/heads/*:refs/heads/*'",
+            "git push origin 'refs/tags/*'",
+            "git push origin v1",
+            "git push --tags",
+            "git push --mirror",
+            "git push origin :",
+            "git push origin +:",
+            says="someone@work.example",
+        )
+        for key, value in (
+            ("push.default", "matching"),
+            ("remote.origin.push", "refs/heads/*"),
+            ("remote.origin.mirror", "1"),
+        ):
+            self.git("config", key, value)
+            self.assert_asked("git push", says="someone@work.example")
+            self.git("config", "--unset", key)
+
+    def test_address_that_cannot_be_checked_is_asked(self):
+        self.publish()
+        self.assert_asked(
+            "GIT_AUTHOR_EMAIL=someone@work.example git commit -qam x && git push",
+            "export GIT_COMMITTER_EMAIL=someone@work.example; git commit -qam x; git push",
+            "git config user.email someone@work.example && git commit -qam x && git push",
+            "for d in ../x; do (cd $d && git push); done",
+            says="メールアドレスを確かめられなかった",
+        )
+
+    def test_many_addresses_and_mailmap(self):
+        self.publish()
+        self.write(".mailmap", "Someone <someone@example.com> <someone@work.example>\n")
+        self.commit_as("someone@work.example")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.commit_as("someone@work.example")
+        self.assert_passed("git push")
+        for n in range(5):
+            self.commit_as(f"a{n}@work.example")
+        self.assert_asked("git push", says="ほか 2 件")
+
+    def test_first_push_to_a_new_public_repository_is_asked(self):
+        self.assert_asked("gh repo create octocat/new --public --source . --push", says="someone@example.com")
+        self.assert_passed("gh repo create octocat/new --private --source . --push")
+        self.clone("other", "")
+        for args in (["config", "user.email", "o@work.example"], ["config", "user.name", "O"]):
+            subprocess.run(["git", *args], cwd=self.home / "other", env=self.env, check=True)
+        subprocess.run(
+            ["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.home / "other", env=self.env, check=True
+        )
+        for source in ("--source ../other", "--source=../other", "-s ../other"):
+            self.assert_asked(f"gh repo create octocat/new --public {source} --push", says="o@work.example")
+
     def test_codex_is_stopped_instead_of_asked(self):
         self.publish()
         self.clone("app", "git@github.com:acme/app.git")
@@ -235,6 +361,10 @@ class PublishTest(GuardTest):
         self.assertEqual((done.returncode, done.stdout), (2, ""))
         self.assertIn("自分で流してもらう", done.stderr)
         self.assertEqual(self.run_hook("git push", session="s2", turn_id="1", transcript_path=None).returncode, 0)
+        self.commit_as("someone@work.example")
+        done = self.run_hook("git push", session="s2", turn_id="1", transcript_path=None)
+        self.assertEqual((done.returncode, done.stdout), (2, ""))
+        self.assertIn("someone@work.example", done.stderr)
 
 
 if __name__ == "__main__":

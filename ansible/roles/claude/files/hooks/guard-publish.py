@@ -5,6 +5,8 @@
 
 書く内容が社内の情報かは機械では決まらないので、出どころと行き先だけで決める。公開かどうかは GitHub に聞く。社内の名前の一覧は、
 公開リポジトリに置けず、手元に置いても漏れるので持たない。行き先も出どころも、確かめられなければ確認に回す。
+
+push するコミットのメールアドレスは、セッションが触れた場所によらず見る。公開側の履歴にまだ無いものがあれば確認に回す。
 """
 
 import functools
@@ -55,6 +57,21 @@ CONFIRM = (
 )
 TOUCHED = "このセッションは、公開でないリポジトリか、公開かどうかが分からないリポジトリに触れている。"
 UNCHECKED = "このセッションが公開でないリポジトリに触れたかを確かめられなかった。"
+NEW_ADDRESS = (
+    "push するコミットの author か committer に、公開側の履歴にまだ無いメールアドレスがある（{addresses}）。"
+    "公開してよいアドレスかを見る。違えば許可せず、このリポジトリの user.email を直し、push していないコミットに付け直す。"
+    "どのコミットかは `git log --all --format=fuller -F --author='<アドレス>'`（committer なら --committer）で見られる。"
+)
+UNCHECKED_ADDRESS = "push するコミットのメールアドレスを確かめられなかった。"
+# コミットを作るもの、push するコミットを変えうるもの、作るコミットのアドレスを変えうるもの
+COMMITS = {"commit", "cherry-pick", "merge", "rebase", "revert", "am", "pull"}
+MOVES = {"switch", "checkout", "reset", "cherry-pick", "merge", "rebase", "am", "pull", "branch", "tag", "update-ref"}
+SETS_ADDRESS = re.compile(
+    r"\bGIT_(?:AUTHOR|COMMITTER|CONFIG)|\bEMAIL=|\bconfig\b[^;&|\n]*\b(?:user|author|committer|include)"
+)
+EVERY_REVISION = ["HEAD", "--branches", "--tags", "--remotes"]
+# GitHub が公開用に割り当てるアドレス
+NOREPLY = re.compile(r"(?:.+@users\.noreply\.|noreply@)github\.com")
 NO_PROMPT = (
     "止めた: {why} {where}への書き込みにはユーザーの確認が要るが、Codex のフックは確認を出せない。"
     "書き込む内容とコマンドを示し、ユーザーに自分で流してもらう。"
@@ -371,16 +388,22 @@ def remote_repos(cwd, settled):
     return [github_repo(git(["remote", "get-url", n], cwd)) for n in names] or [""]
 
 
-def push_targets(ss, opts, args, cwd, settled):
-    """push する先の owner/repo の並び。GitHub でないか決まらないものは空文字列で、外に送らなければ空の並び。"""
-    if {"--dry-run", "-n", "--delete", "-d"} & set(args):
-        return []
+def push_remote(opts, args, cwd):
+    """push する先として git が選ぶ、remote の名前か URL。"""
     remote = next((a.split("=", 1)[1] for a in args if a.startswith("--repo=")), "")
     remote = (positionals(args, PUSH_VALUE_OPTS) or [remote])[0]
     if not remote:
         branch = (git([*opts, "branch", "--show-current"], cwd) or "").strip()
         keys = (f"branch.{branch}.pushRemote", "remote.pushDefault", f"branch.{branch}.remote")
         remote = next((v.strip() for v in (git([*opts, "config", "--get", k], cwd) for k in keys) if v), "origin")
+    return remote
+
+
+def push_targets(ss, opts, args, cwd, settled):
+    """push する先の owner/repo の並び。GitHub でないか決まらないものは空文字列で、外に送らなければ空の並び。"""
+    if {"--dry-run", "-n", "--delete", "-d"} & set(args):
+        return []
+    remote = push_remote(opts, args, cwd)
     if ss.UNKNOWN in remote or (not settled and not github_repo(remote)):
         return [""]
     urls = (git([*opts, "remote", "get-url", "--push", "--all", remote], cwd) or remote).split()
@@ -463,6 +486,94 @@ def find_targets(ss, command, cwd):
     return list(dict.fromkeys(found))
 
 
+def pushed_revisions(opts, args, remote, cwd):
+    """push するコミットを git log に渡す形。どれを送るか決まらなければ、手元の全部を返す。"""
+    if {"--all", "--branches"} & set(args):
+        return ["--branches"]
+    sources = [a.lstrip("+").split(":")[0] if a.strip("+:") else "*" for a in positionals(args, PUSH_VALUE_OPTS)[1:]]
+    if not sources:
+        settings = [git([*opts, "config", "--get-all", f"remote.{remote}.{k}"], cwd) for k in ("push", "mirror")]
+        matching = (git([*opts, "config", "--get", "push.default"], cwd) or "").strip() == "matching"
+        sources = ["*" if matching or any(settings) else "HEAD"]
+    # 空なら、リモートのブランチを消すだけの指定である。
+    sources = [s for s in sources if s]
+    if "--mirror" in args or not all(is_commit(opts, s, cwd) for s in sources):
+        return EVERY_REVISION
+    return [*sources, *(["--tags"] if "--tags" in args else [])]
+
+
+def is_commit(opts, name, cwd):
+    return "\0" not in name and bool(
+        git([*opts, "rev-parse", "-q", "--verify", "--end-of-options", f"{name}^{{commit}}"], cwd)
+    )
+
+
+def addresses_in(opts, revisions, cwd):
+    """revisions のコミットの author と committer のメールアドレス。読めなければ例外を上げる。"""
+    out = git([*opts, "log", "--no-show-signature", "--format=%ae%n%ce", *revisions], cwd)
+    if out is None:
+        raise ValueError("git log")
+    return set(out.splitlines()) - {""}
+
+
+def public_refs(opts, remote, cwd, seen):
+    """公開側の履歴とみなす、手元の追跡ブランチを git log に渡す形。"""
+    names = (git([*opts, "remote"], cwd) or "").split()
+    repos = {n: github_repo(git([*opts, "remote", "get-url", n], cwd)) for n in names}
+    kinds = {**seen, **visibility(r for r in repos.values() if r and r not in seen)}
+    # fork に upstream のコミットを送るときのように、ほかの公開リポジトリにあるコミットも公開済みに数える。
+    return [f"--remotes={n}" for n, r in repos.items() if (kinds.get(r) == "PUBLIC" if r else n == remote)]
+
+
+def made_addresses(calls):
+    """コマンドが作るコミットのメールアドレス。"""
+    found = set()
+    for (opts, sub, args), where in calls:
+        if sub in COMMITS:
+            found.update(git([*opts, "var", who], where) or "" for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"))
+            found.update(b for a, b in zip(args, args[1:]) if a == "--author")
+            found.update(a for a in args if a.startswith("--author="))
+    return set(re.findall(r"<([^<>]+)>", " ".join(found)))
+
+
+def addresses_to_confirm(ss, command, cwd, seen):
+    """公開されうる場所へ push するコミットの、公開側の履歴に無いメールアドレス。確かめられなければ例外を上げる。"""
+    settled = is_settled(ss, command, cwd)
+    calls = [(call, where) for words, where in commands(ss, command, cwd) if (call := git_call(ss, words))]
+    pushes = []
+    for (opts, sub, args), where in calls:
+        if sub == "push":
+            targets = push_targets(ss, opts, args, where, settled)
+            if any(seen.get(t) not in ("PRIVATE", "INTERNAL") for t in targets):
+                remote = push_remote(opts, args, where)
+                pushes.append((opts, pushed_revisions(opts, args, remote, where), remote, where))
+    for args, where in ss.gh_commands(command, cwd):
+        call = ss.gh_call(args, where)
+        creates = call["group"] == "repo" and call["sub"] in ("create", "new") and "--push" in args
+        if creates and not {"--private", "--internal"} & set(args):
+            source = [b for a, b in zip(args, args[1:]) if a in ("-s", "--source")]
+            source += [a.split("=", 1)[1] for a in args if a.startswith("--source=")]
+            pushes.append(([], ["HEAD"], "", os.path.join(where, os.path.expanduser((source or ["."])[0]))))
+    pushes = [p for p in pushes if p[1]]
+    if not pushes:
+        return []
+    # 動くディレクトリか、コミットに入るアドレスが、実行するまで決まらない。
+    if not settled or SETS_ADDRESS.search(command):
+        raise ValueError("unsettled")
+    made = made_addresses(calls)
+    moves = [(opts, args) for (opts, sub, args), _ in calls if sub in MOVES]
+    found = set()
+    for opts, revisions, remote, where in pushes:
+        if moves:
+            named = [a for _, args in moves for a in args if not a.startswith("-") and is_commit(opts, a, where)]
+            revisions = [*EVERY_REVISION, *named]
+        public = public_refs(opts, remote, where, seen)
+        new = {a for a in made | addresses_in(opts, [*revisions, "--not", *public], where) if not NOREPLY.fullmatch(a)}
+        # 公開側の履歴は長いので、新しいコミットがあるときだけ、1 回で読む。
+        found |= new - addresses_in(opts, public, where) if new and public else new
+    return sorted(found)
+
+
 def is_codex(payload):
     return "turn_id" in payload
 
@@ -481,12 +592,22 @@ def check(ss, payload, command):
     targets = [t for t in targets if seen.get(t) not in ("PRIVATE", "INTERNAL")]
     if not targets:
         return None
-    why = TOUCHED
+    why = []
     try:
-        if not touched_private(ss, payload, command):
-            return None
+        if touched_private(ss, payload, command):
+            why.append(TOUCHED)
     except Exception:  # noqa: BLE001
-        why = UNCHECKED
+        why.append(UNCHECKED)
+    try:
+        addresses = addresses_to_confirm(ss, command, payload.get("cwd") or ".", seen)
+        if addresses:
+            more = f" ほか {len(addresses) - 3} 件" if len(addresses) > 3 else ""
+            why.append(NEW_ADDRESS.format(addresses="、".join(addresses[:3]) + more))
+    except Exception:  # noqa: BLE001
+        why.append(UNCHECKED_ADDRESS)
+    if not why:
+        return None
+    why = " ".join(why)
     known = [t for t in targets if seen.get(t)]
     where = f"公開リポジトリ {'、'.join(known)} " if known else "公開されうる場所"
     if is_codex(payload):
