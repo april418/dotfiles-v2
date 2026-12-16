@@ -425,6 +425,31 @@ Claude Code が自分で決めたルールや、メモリに残した教訓は�
 知らせは 7 日に 1 回までで、Claude のコンテキストには入れない。時刻は `~/.local/state/rule-inventory/` に置く。
 会話の中のルールには自動のきっかけが無いので、長い作業の途中で動きが慎重すぎると感じたときに呼ぶ。
 
+## 利用枠の消費率の記録
+
+週と 5 時間の利用枠の消費率は、画面には出るが履歴が残らない。`files/skills/usage-limit-log/` の mod（Claude Code の
+フックのモジュール）が、値が動くたびに時刻と一緒にファイルへ足す。設定を変えた前後で、枠の減り方を比べるために使う。
+
+| 項目       | 内容                                                                                                              |
+| ---------- | ----------------------------------------------------------------------------------------------------------------- |
+| 書く場所   | `~/.local/state/claude-usage-limits/<セッションの ID>.jsonl`（`XDG_STATE_HOME` があればその下）                   |
+| 書く時     | `session.measure` イベントで、どれかの枠の値が前の行から変わったとき。モデルは呼ばない                            |
+| 1 行の中身 | `at`（UTC）、`session`、`limits`（`kind`・`percentUsed`・`resetsAt` の並び。週の枠は `kind` が `seven_day` の行） |
+
+消費率はアカウント全体の値なので、ほかのマシンや claude.ai で使った分も含む。記録はそのマシンのセッションが
+動いている間だけ進むので、マシンをまたいで比べるときは両方のファイルを集める。週の途中で枠をリセットすると、
+`resetsAt` が同じまま `percentUsed` が下がる。リクエストの件数と費用は、同じ時刻の範囲を token-usage skill で集計する。
+
+`SKILL.md` は無く、`~/.claude/skills/` に置いたフォルダを Claude Code がプラグインとして読む。mod を直したら次の 2 つを流す。
+CI には Claude Code が無いので流していない。
+
+```sh
+claude plugin validate ansible/roles/claude/files/skills/usage-limit-log
+claude plugin test ansible/roles/claude/files/skills/usage-limit-log
+```
+
+やめるときは、リポジトリから消したうえで `evacuate -n usage-limit-log ~/.claude/skills/usage-limit-log` を流す。
+
 ## AWS CLI
 
 `awscli` ロールは AWS CLI v2 を固定バージョンでインストールする。公式の `install.sh` にバージョンを渡し、

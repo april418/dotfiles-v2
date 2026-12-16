@@ -1,0 +1,5 @@
+{
+  "name": "usage-limit-log",
+  "version": "0.1.0",
+  "description": "プランの利用枠の消費率が動くたびに、時刻と一緒にファイルへ残す"
+}
