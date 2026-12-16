@@ -348,6 +348,16 @@ Codex の側も外すときは、`ansible/roles/codex/tasks/skills.yml` から�
 evacuate -n codex-frontend-design ~/.agents/skills/frontend-design "${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/codex-skills/frontend-design"
 ```
 
+## 作業の途中で別の作業を頼んだとき
+
+作業の途中で届いた発言を、Claude Code は中止・変更・質問・別の作業に分けて扱う（`files/AGENTS.md` の「作業の途中で発言が
+届いたとき」）。別の作業なら、途中だった作業をメインが続け、別の作業は `orchestrate` の手順で worktree の subagent に出して
+push まで進める。Issue を立てるかと PR を作るかは、途中だった作業が済むか返事待ちになったときに聞く。このために、
+`orchestrate` はモデルからも呼べるようにしている。
+
+作業の途中でなくても、頼んだ作業は別のセッションや提案カードに分けない。別の PR に分かれる独立した作業が複数あれば、
+同じ手順で subagent に出す（`files/AGENTS.md` の「サブエージェント」）。
+
 ## `/orchestrate` の担当を見るフック
 
 `/orchestrate` を呼んだセッションが、始めた作業を途中で置いたり、頼まれていない作業を探して勧めたりしないよう、2 つのフックが
@@ -404,6 +414,8 @@ PR と Issue の今の状態は `gh api graphql` で GitHub に聞く（5 秒で
 - `gh api graphql` の mutation のうち、マージとクローズのほかのもの。`gh project`、`curl` などの `gh` を使わない書き込み、MCP のツール、ブラウザからの書き込み
 - 決まった語を使わない勧め。「マージ」「着手」「進める」「閉じる」などの動詞と番号の組で見分けるので、どちらかが無い文は素通しする
 - 発言を広げた読み方そのもの。頼まれた Issue の中で、頼まれていない項目まで進めても、フックには見分けられない
+- モデルが `orchestrate` を呼んだセッション（上の「作業の途中で別の作業を頼んだとき」）での枠の点検、担当の外への書き込みと問いの停止、
+  最終応答の勧めの点検。ユーザーが `/orchestrate` を打った行だけを数えるためで、理由は次の項目と同じである
 - `/orchestrate` を呼んでいないセッションでの、担当の外への書き込みと問い。「この PR をマージして」のように番号を言わずに
   頼まれて始まることが多く、会話記録からは対象が決まらない
 
