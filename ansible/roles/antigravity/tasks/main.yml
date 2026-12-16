@@ -67,3 +67,6 @@
   loop: "{{ antigravity_old_versions.files }}"
   loop_control:
     label: "{{ item.path }}"
+
+- name: Set up global instructions
+  ansible.builtin.import_tasks: instructions.yml

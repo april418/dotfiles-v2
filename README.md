@@ -566,4 +566,22 @@ Linux では、`install.sh` が使う `unzip` と `gpg` を先に sudo でパッ
 `~/.local/bin` は PATH の末尾にあるので、Homebrew や古い Antigravity のデスクトップアプリが入れた別の `agy` が PATH にあると、
 そちらが使われる。固定したバージョンを使うときは、別の `agy` を取り除く。
 
+同じロールで、`agy` のグローバル指示 `~/.gemini/GEMINI.md` も置く。Claude Code と共有する `ansible/roles/claude/files/AGENTS.md` から
+`antigravity_excluded_sections`（`ansible/roles/antigravity/vars/main.yml`）に挙げた節を除き、実行環境の違いの説明を先頭に足して作る。
+`agy` は 1 つのファイルを 24,000 バイトで切り捨て、上限を変える設定は公式の文書にも設定ファイルのスキーマにも無い。このため、
+Claude Code の機能を前提にした節、キャラクター、`files/rules/` の規則は入れていない。それでも上限を超えたときは、置かずに知らせる。
+`AGENTS.md` の見出しを変えたり節を足したりしたら、`antigravity_excluded_sections` も見直す。一覧の見出しが `AGENTS.md` にあることと、
+大きさが上限に収まることは、`tests/test_antigravity_instructions.py` が CI で確かめる。
+
+常に読む規則には、ファイルごとの上限とは別に、合計 20,000 トークンの枠がある。プロジェクトの `AGENTS.md` などと合わせて枠を超えると、
+`agy` は大きいファイルから順に、本文の代わりにパスと `description` だけを読み込む。`GEMINI.md` の先頭の `description` はこのときに使われる。
+
+`GEMINI.md` は Antigravity のアプリと IDE も読む。手で書いた `GEMINI.md` があればプレイブックが置き換え、前の内容は Ansible の
+バックアップとして同じディレクトリに残る。`agy` の `/learn` で `~/.gemini/GEMINI.md` に保存した規則も次に流したときに置き換わるので、
+すべてのプロジェクトに効く規則を足すときは `~/.gemini/config/rules/` に置く。
+`codex` ロールが `~/.agents/skills` に置く skill も、公式の文書では `agy` の読み込み先に入っている。
+
+仕様: [Rules](https://antigravity.google/docs/rules)、
+[読み込み先の一覧](https://antigravity.google/docs/customization-discovery)。
+
 ログインと設定ファイル（`~/.gemini/antigravity-cli/settings.json`）はこのロールでは扱わない。

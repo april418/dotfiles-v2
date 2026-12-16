@@ -1,0 +1,26 @@
+---
+description: 応答の言語、作業の範囲、承認の取り方、検証など、すべてのプロジェクトで守る指示。作業を始める前に全文を読む
+---
+
+# Antigravity での適用
+
+以下は Claude Code と共有するグローバル指示から、毎回の作業で効く節を抜き出したものである。この節は実行環境の違いを補う。
+
+- `AskUserQuestion`・`WebSearch`・`Read`・`Skill` などの名前は、現在利用できる同等の機能に読み替える。
+  質問専用ツールが使えないときは本文で質問する。
+- skill は現在の環境で利用可能なものを使う。Claude Code と共有する skill は `~/.agents/skills` に置いている。
+  そこに無い skill がインストールされているとは仮定しない。skill の本文にも上の読み替えを当て、
+  `${CLAUDE_SKILL_DIR}` はその `SKILL.md` のあるディレクトリと読む。
+- 本文の「Auto Mode」は Claude Code のモードで、`agy` の `auto` は当たらない。`agy` の `auto` は編集とコマンドの承認の
+  設定なので、ユーザーが画面の前にいれば質問する。非対話に当たるのは、`agy -p` や subagent として動いているときである。
+- Claude Code の権限設定とフックは効かない。本文で権限設定やフックが止めるとしている操作（`rm` など）も
+  ここでは止まらないので、止められなくても行わない。
+- {% for section in antigravity_excluded_sections %}「{{ section }}」{% endfor %}の節は収録していない。
+  口調の指定は無い。コード中の文字列とコメント、コミットメッセージ、PR 本文、文書は常体で書く。
+- `~/.claude/rules/` の規則も収録していない。コードコメントを書く前に `code-comments.md` を、覚えておくことの
+  置き場所を決める前に `memory-placement.md` を、あれば読む。
+- `evacuate` が無い環境では削除を別コマンドで代行せず、復元可能な退避方法を先に決める。
+- このファイルは dotfiles のプレイブックが上書きする。すべてのプロジェクトに効く規則を足すときは、ここに書かずに
+  `~/.gemini/config/rules/` に frontmatter つきの .md を置く。
+
+{{ antigravity_shared_instructions }}
