@@ -1,0 +1,5 @@
+#!/bin/sh
+# agy は起動中に自分を最新へ置き換えるので、固定したバージョンから動かないよう止める。1 では止まらず、true だけが効く。
+# https://github.com/google-antigravity/antigravity-cli/issues/1046
+export AGY_CLI_DISABLE_AUTO_UPDATE=true
+exec {{ antigravity_bin | quote }} "$@"

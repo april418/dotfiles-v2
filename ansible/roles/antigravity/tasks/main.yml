@@ -1,0 +1,69 @@
+---
+# 公式の install.sh は使わない。バージョンを選べず、最後に流す agy install がシェルの rc を書き換えうる。
+- name: Check if the pinned Antigravity CLI exists
+  ansible.builtin.stat:
+    path: "{{ antigravity_bin }}"
+  register: antigravity_bin_stat
+
+- name: Install Antigravity CLI
+  when:
+    - ansible_facts['os_family'] != 'Windows'
+    - not antigravity_bin_stat.stat.exists
+  block:
+    - name: Download Antigravity CLI archive
+      ansible.builtin.get_url:
+        url: "https://github.com/google-antigravity/antigravity-cli/releases/download/{{ antigravity_version }}/agy_cli_{{ antigravity_platform }}.tar.gz"
+        dest: "/tmp/agy_cli_{{ antigravity_platform }}.tar.gz"
+        mode: "0644"
+        # 名前にバージョンが無いので、前のバージョンのファイルが残っていても取り直す。
+        force: true
+
+    - name: Ensure Antigravity CLI directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ antigravity_bin | dirname }}"
+        - "{{ antigravity_bin | dirname }}.partial"
+
+    # 展開の途中で止まると書きかけの本体が残る。完成したものと取り違えないよう、.partial に展開し終えてから移す。
+    # 空になった .partial は、下の古いバージョンを消すタスクが一緒に消す。
+    - name: Extract Antigravity CLI archive
+      ansible.builtin.command:
+        cmd: "tar -xzf /tmp/agy_cli_{{ antigravity_platform }}.tar.gz -C {{ (antigravity_bin | dirname + '.partial') | quote }} antigravity"
+      changed_when: true
+
+    - name: Move Antigravity CLI into place
+      ansible.builtin.command:
+        cmd: "mv -f {{ (antigravity_bin | dirname + '.partial/antigravity') | quote }} {{ antigravity_bin | quote }}"
+      changed_when: true
+
+- name: Ensure local bin directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_facts['env'].HOME }}/.local/bin"
+    state: directory
+    mode: "0755"
+
+- name: Write agy wrapper
+  ansible.builtin.template:
+    src: agy.j2
+    dest: "{{ ansible_facts['env'].HOME }}/.local/bin/agy"
+    mode: "0755"
+  when: ansible_facts['os_family'] != 'Windows'
+
+# 1 つで 250 MB を超えるので、ラッパーが新しいバージョンを指した後に古いものを消す。
+- name: Find old Antigravity CLI versions
+  ansible.builtin.find:
+    paths: "{{ antigravity_dir }}"
+    file_type: directory
+    excludes: "{{ antigravity_version }}"
+  register: antigravity_old_versions
+
+- name: Remove old Antigravity CLI versions
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ antigravity_old_versions.files }}"
+  loop_control:
+    label: "{{ item.path }}"

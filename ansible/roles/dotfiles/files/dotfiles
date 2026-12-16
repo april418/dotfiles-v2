@@ -953,6 +953,21 @@ def command_version(name, pattern):
     return m.group(1)
 
 
+def antigravity_version():
+    """antigravity ロールが書く ~/.local/bin/agy の実行先（antigravity-cli/<バージョン>/antigravity）から読む。無ければ None。"""
+    path = os.path.join(HOME, ".local", "bin", "agy")
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+    except FileNotFoundError:
+        return None
+    m = re.search(rb"/antigravity-cli/([^/\s]+)/antigravity", head)
+    # 公式の install.sh が置くバイナリなど、ロールが入れていないもの。「入っていない」にすると黙って見落とす。
+    if not m:
+        raise ValueError(f"{shown(path)} was not installed by the antigravity role")
+    return m.group(1).decode()
+
+
 def awscli_version():
     directory = os.path.join(DATA_HOME, "aws-cli")
     if sys.platform == "darwin":
@@ -993,9 +1008,10 @@ def claude_plugin_version(name):
     return None
 
 
-# 目印を付けた変数ごとの、入っているバージョンの読み方。ロールが入れる導入先を読む（awscli は記録のファイル、
-# yomiyasu は Claude Code の記録）。入っていなければ None を返す。目印を足したら、ここにも足す。
+# 目印を付けた変数ごとの、入っているバージョンの読み方。ロールが入れる導入先を読む（antigravity は起動スクリプト、
+# awscli は記録のファイル、yomiyasu は Claude Code の記録）。入っていなければ None を返す。目印を足したら、ここにも足す。
 INSTALLED_VERSIONS = {
+    "antigravity_version": antigravity_version,
     "awscli_version": awscli_version,
     "claude_yomiyasu_version": lambda: claude_plugin_version("yomiyasu@yomiyasu"),
     "codex_version": lambda: npm_package_version("codex", "@openai/codex"),
