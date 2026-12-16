@@ -69,3 +69,8 @@ codex_excluded_agents:
 codex_agent_files: "{{ query('ansible.builtin.fileglob', role_path + '/../claude/files/agents/*.md') | reject('search', '/(' + (codex_excluded_agents | map('regex_escape') | join('|')) + ')$') | sort }}"
 # md を frontmatter と本文に分ける。区切りは先頭の行と、その後で最初に --- だけが書かれた行で、値の中の --- では分けない。
 codex_agent_pattern: '^---\r?\n(?P<meta>[\s\S]*?)\r?\n---[ \t]*\r?\n(?P<body>[\s\S]*)$'
+
+# config.toml で enabled = false にする節。analytics は使用状況の計測、feedback は /feedback の送信を決める。
+codex_telemetry_sections:
+  - analytics
+  - feedback

@@ -47,6 +47,9 @@
   codex ロールが `~/.codex/agents/<名前>.toml` にもする。md を消したり改名したりしたら、`~/.codex/agents/` の
   toml も `evacuate` で取り除き、除外の一覧の名前も直す。toml を残すと消した agent が Codex に出続け、
   除外の名前が古いと外したはずの md が Codex に配られる
+- `files/AGENTS.md` は、`ansible/roles/antigravity/vars/main.yml` の `antigravity_excluded_sections` に挙げた節を除き、
+  antigravity ロールが `~/.gemini/GEMINI.md` にもする。節を足したり見出しを変えたりしたら、`agy` に渡すかを決めて
+  この一覧も直す。`agy` は 24,000 バイトで切り捨てるので、ロールは上限を超えた指示を置かない
 - **このファイルを消さない。** リポジトリに CLAUDE.md が 1 つも無いと、
   Claude Code は `files/AGENTS.md` をこのリポジトリの指示として読み込む
 
@@ -77,7 +80,7 @@
   （[arXiv 2609.21349](https://arxiv.org/abs/2609.21349)）、振る舞いを名指しした指示は
   ペルソナを入れ直すより逸脱を抑える（[arXiv 2609.24532](https://arxiv.org/abs/2609.24532)）
 - ほかのファイル（キャラクター、skill、フックのコメント）が節の名前で参照しているので、
-  見出しを変えたら `grep -rn "<旧い見出し>" ansible/roles/claude/files` で参照を直す
+  見出しを変えたら `grep -rn "<旧い見出し>" ansible/roles/claude/files ansible/roles/antigravity` で参照を直す
 
 書き換えたら、前後で `/doctor prompt-audit` を流して指摘を比べるよう、ユーザーに
 提案する。白紙のエージェントで実測する empirical-prompt-tuning は API を使うので、

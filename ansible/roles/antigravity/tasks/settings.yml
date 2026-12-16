@@ -1,0 +1,33 @@
+---
+- name: Read existing Antigravity CLI settings
+  ansible.builtin.slurp:
+    src: "{{ antigravity_settings_file }}"
+  register: antigravity_settings_current
+  # まだ起動していなければ無い。
+  failed_when: false
+
+- name: Merge Antigravity CLI settings
+  vars:
+    antigravity_settings_before: "{{ antigravity_settings_current.content | default('') | b64decode | trim | default('{}', true) | from_json }}"
+    antigravity_settings_after: "{{ antigravity_settings_before | combine(antigravity_settings, recursive=True) }}"
+  block:
+    - name: Ensure Antigravity CLI settings directory exists
+      ansible.builtin.file:
+        path: "{{ antigravity_settings_file | dirname }}"
+        state: directory
+
+    # agy も /config や信頼したフォルダを書くので、上書きせずに重ねる。書式だけの違いで書き直さないよう、値が変わるときだけ書く。
+    - name: Write Antigravity CLI settings
+      ansible.builtin.copy:
+        content: "{{ antigravity_settings_after | to_nice_json(indent=2, sort_keys=False, ensure_ascii=False) }}\n"
+        dest: "{{ antigravity_settings_file }}"
+        mode: "0600"
+        follow: true
+        backup: true
+      # block に付けると rescue にも引き継がれ、読めない JSON のときに rescue も落ちる。
+      when: antigravity_settings_before != antigravity_settings_after
+  # 中身が JSON として読めないときに来る。止めると後のロールと適用の記録まで飛ぶので、変えずに知らせる。
+  rescue:
+    - name: Debug Antigravity CLI settings are not changed
+      ansible.builtin.debug:
+        msg: "Could not update {{ antigravity_settings_file }}; check that it is valid JSON"

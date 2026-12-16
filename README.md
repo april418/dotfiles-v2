@@ -566,4 +566,52 @@ Linux では、`install.sh` が使う `unzip` と `gpg` を先に sudo でパッ
 `~/.local/bin` は PATH の末尾にあるので、Homebrew や古い Antigravity のデスクトップアプリが入れた別の `agy` が PATH にあると、
 そちらが使われる。固定したバージョンを使うときは、別の `agy` を取り除く。
 
-ログインと設定ファイル（`~/.gemini/antigravity-cli/settings.json`）はこのロールでは扱わない。
+同じロールで、`agy` のグローバル指示 `~/.gemini/GEMINI.md` も置く。Claude Code と共有する `ansible/roles/claude/files/AGENTS.md` から
+`antigravity_excluded_sections`（`ansible/roles/antigravity/vars/main.yml`）に挙げた節を除き、実行環境の違いの説明を先頭に足して作る。
+`agy` は 1 つのファイルを 24,000 バイトで切り捨て、上限を変える設定は公式の文書にも設定ファイルのスキーマにも無い。このため、
+Claude Code の機能を前提にした節、キャラクター、`files/rules/` の規則は入れていない。それでも上限を超えたときは、置かずに知らせる。
+`AGENTS.md` の見出しを変えたり節を足したりしたら、`antigravity_excluded_sections` も見直す。一覧の見出しが `AGENTS.md` にあることと、
+大きさが上限に収まることは、`tests/test_antigravity_instructions.py` が CI で確かめる。
+
+常に読む規則には、ファイルごとの上限とは別に、合計 20,000 トークンの枠がある。プロジェクトの `AGENTS.md` などと合わせて枠を超えると、
+`agy` は大きいファイルから順に、本文の代わりにパスと `description` だけを読み込む。`GEMINI.md` の先頭の `description` はこのときに使われる。
+
+`GEMINI.md` は Antigravity のアプリと IDE も読む。手で書いた `GEMINI.md` があればプレイブックが置き換え、前の内容は Ansible の
+バックアップとして同じディレクトリに残る。`agy` の `/learn` で `~/.gemini/GEMINI.md` に保存した規則も次に流したときに置き換わるので、
+すべてのプロジェクトに効く規則を足すときは `~/.gemini/config/rules/` に置く。
+`codex` ロールが `~/.agents/skills` に置く skill も、公式の文書では `agy` の読み込み先に入っている。
+
+仕様: [Rules](https://antigravity.google/docs/rules)、
+[読み込み先の一覧](https://antigravity.google/docs/customization-discovery)。
+
+設定ファイル（`~/.gemini/antigravity-cli/settings.json`）には、評価アンケートを切る項目だけを重ねる（[Agent のテレメトリ](#agent-のテレメトリ)）。
+ほかの項目とログインは、このロールでは扱わない。
+
+## Agent のテレメトリ
+
+Claude Code・Codex・Antigravity CLI が、モデルの利用とは別に提供元へ送るものを、設定ファイルで切れる範囲で切る。
+更新の確認のように、内容を送らない通信は対象にしない。
+
+| Agent           | 切るもの                                                  | 配る設定                                                                   |
+| --------------- | --------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Claude Code     | エラーの報告                                              | `~/.claude/settings.json` の `env` の `DISABLE_ERROR_REPORTING`            |
+| Claude Code     | 評価アンケート                                            | 同じ `env` の `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY`                        |
+| Claude Code     | `/feedback`・`/bug`・`/share` と、Claude が下書きする報告 | 同じ `env` の `DISABLE_FEEDBACK_COMMAND`                                   |
+| Codex           | 使用状況の計測                                            | `~/.codex/config.toml` の `[analytics]` の `enabled = false`               |
+| Codex           | `/feedback` の送信                                        | 同じファイルの `[feedback]` の `enabled = false`                           |
+| Antigravity CLI | 評価アンケート                                            | `~/.gemini/antigravity-cli/settings.json` の `"showFeedbackSurvey": false` |
+
+次のものはこの設定では止まらない。
+
+- Claude Code の使用状況の計測。`DISABLE_TELEMETRY` で切れるが、機能フラグの取得も止まり、`advisorModel` で選んだ advisor や
+  `/ship` などが[使えなくなる](https://code.claude.com/docs/en/env-vars#features-that-need-feature-flag-fetching)ので設定していない
+- Claude Code の WebFetch が取得の前にホスト名を `api.anthropic.com` へ送る確認。危険なサイトを避けるための検査なので残している
+- Antigravity の Enable Telemetry。オンだと会話の記録が、Antigravity とそのモデルの評価・開発・改善に使われる。アカウントに保存され、
+  `settings.json` に書いても読まれないので、`agy` の `/config` でオフにする
+- Claude Code と Codex の会話をモデルの学習に使うかの選択。アカウントの側にあり、プレイブックからは変えられない
+
+`DISABLE_ERROR_REPORTING` は、`0` や `false` を入れても報告を止める。戻すときは `files/settings.json` と配置先の
+`~/.claude/settings.json` の両方からキーを消す。
+
+`codex` ロールは `config.toml` の 2 つの `enabled` だけを `ansible/roles/codex/files/turn_off_telemetry.py` で書き換える。
+書く前に TOML として読み、その値のほかが変わらないことを確かめる。確かめられない書き方のときは、変えずに知らせる。

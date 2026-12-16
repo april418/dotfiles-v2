@@ -7,3 +7,21 @@ antigravity_dir: "{{ ansible_facts['env'].XDG_DATA_HOME | default(ansible_facts[
 antigravity_bin: "{{ antigravity_dir }}/{{ antigravity_version }}/antigravity"
 # 配布物の名前は mac / linux と x64 / arm64 で、ansible の system と architecture が返す名前とは違う。
 antigravity_platform: "{{ {'Darwin': 'mac'}.get(ansible_facts['system'], ansible_facts['system'] | lower) }}_{{ {'x86_64': 'x64', 'aarch64': 'arm64'}.get(ansible_facts['architecture'], ansible_facts['architecture']) }}"
+
+# Antigravity のアプリと IDE も読む。https://antigravity.google/docs/rules
+antigravity_instructions_dir: "{{ ansible_facts['env'].HOME }}/.gemini"
+antigravity_settings_file: "{{ antigravity_instructions_dir }}/antigravity-cli/settings.json"
+# 会話の記録をモデルの改善に使わせる Enable Telemetry は、アカウントに保存され、このファイルに書いても読まれない。
+antigravity_settings:
+  showFeedbackSurvey: false
+# agy は 1 つのファイルをこのバイト数で切り捨てる。設定では変えられない。
+antigravity_instructions_max_bytes: 24000
+# claude ロールの files/AGENTS.md のうち、agy に渡さない節の見出し。Claude Code の機能を前提にした手順と、
+# 配布するキャラクターのファイルだけで上限を超えるキャラクターの節を外す。
+antigravity_excluded_sections:
+  - キャラクター
+  - 作業の途中で発言が届いたとき
+  - 判断ログ
+  - サブエージェント
+antigravity_excluded_sections_pattern: '(?ms)^## (?:{{ antigravity_excluded_sections | map("regex_escape") | join("|") }})\n.*?(?=^## |\Z)'
+antigravity_shared_instructions: "{{ lookup('ansible.builtin.file', role_path + '/../claude/files/AGENTS.md') | regex_replace(antigravity_excluded_sections_pattern, '') }}"
