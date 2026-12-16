@@ -518,3 +518,30 @@ Linux では、`install.sh` が使う `unzip` と `gpg` を先に sudo でパッ
 
 `aws update` などで固定より新しいバージョンが入っていれば、そのまま使う。固定より古いバージョンへ戻すときは、
 `~/.local/share/aws-cli` と `~/.local/bin/aws`、`~/.local/bin/aws_completer` を取り除いてからプレイブックを流す。
+
+## Antigravity CLI
+
+`antigravity` ロールは Google の Antigravity CLI（`agy`）を固定バージョンでインストールする。GitHub のリリースのバイナリを
+`~/.local/share/antigravity-cli/<バージョン>`（`XDG_DATA_HOME` があればその下）へ入れ、`~/.local/bin/agy` から起動する。
+公式の `install.sh` はバージョンを選べず、最後にシェルの設定を書き換えうるので使わない。`install.sh` で入れた
+`~/.local/bin/agy` があれば、プレイブックが置き換える。
+
+`agy` は起動中に自分を最新のバージョンへ置き換える。固定したバージョンから動かないよう、`~/.local/bin/agy` は環境変数
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` を付けて本体を起動するスクリプトにしている。この変数は公式の文書に載っておらず、根拠は
+[上流の Issue](https://github.com/google-antigravity/antigravity-cli/issues/1046) と Homebrew の cask の定義である。
+
+バージョンは `agy update` ではなく `dotfiles bump` で上げる。プレイブックは新しいバージョンを入れた後に古いバージョンを消すので、
+動いている `agy` は先に終える。
+
+`agy update` を流すと、本体の中身が固定したバージョンとずれることがある。`dotfiles check` は起動スクリプトに書かれたパスから
+バージョンを読むので、このずれを検出しない。固定したバージョンへ戻すときは、
+`~/.local/share/antigravity-cli/<バージョン>` を取り除いてからプレイブックを流す。
+
+`agy remote-control start` が登録する常駐サービスはバージョンごとの本体のパスを直に指している可能性がある（未確認）。
+指していれば、プレイブックが古いバージョンを消した後にサービスが起動できなくなる。このサービスを使っているなら、
+バージョンを上げた後に `agy remote-control stop` と `agy remote-control start` を流し直す。
+
+`~/.local/bin` は PATH の末尾にあるので、Homebrew や古い Antigravity のデスクトップアプリが入れた別の `agy` が PATH にあると、
+そちらが使われる。固定したバージョンを使うときは、別の `agy` を取り除く。
+
+ログインと設定ファイル（`~/.gemini/antigravity-cli/settings.json`）はこのロールでは扱わない。
