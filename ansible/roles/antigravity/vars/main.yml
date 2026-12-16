@@ -10,6 +10,10 @@ antigravity_platform: "{{ {'Darwin': 'mac'}.get(ansible_facts['system'], ansible
 
 # Antigravity のアプリと IDE も読む。https://antigravity.google/docs/rules
 antigravity_instructions_dir: "{{ ansible_facts['env'].HOME }}/.gemini"
+antigravity_settings_file: "{{ antigravity_instructions_dir }}/antigravity-cli/settings.json"
+# 会話の記録をモデルの改善に使わせる Enable Telemetry は、アカウントに保存され、このファイルに書いても読まれない。
+antigravity_settings:
+  showFeedbackSurvey: false
 # agy は 1 つのファイルをこのバイト数で切り捨てる。設定では変えられない。
 antigravity_instructions_max_bytes: 24000
 # claude ロールの files/AGENTS.md のうち、agy に渡さない節の見出し。Claude Code の機能を前提にした手順と、

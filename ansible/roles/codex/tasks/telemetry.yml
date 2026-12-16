@@ -1,0 +1,23 @@
+---
+- name: Ensure Codex home exists for config.toml
+  ansible.builtin.file:
+    path: "{{ codex_home }}"
+    state: directory
+    mode: "0700"
+
+# config.toml は Codex とデスクトップアプリも書くので、上書きせずに enabled の値だけを変える。
+# community.general.ini_file は使わない。字下げや引用符つきの節を見つけられずに節を足し、Codex が設定を読めなくなる。
+- name: Turn off Codex analytics and feedback
+  ansible.builtin.command:
+    argv: >-
+      {{ [ansible_playbook_python, role_path ~ '/files/turn_off_telemetry.py']
+         + (['--check'] if ansible_check_mode else [])
+         + [codex_home ~ '/config.toml'] + codex_telemetry_sections }}
+  register: codex_telemetry
+  changed_when: codex_telemetry.stdout_lines | select('match', 'changed') | length > 0
+  check_mode: false
+
+- name: Debug Codex telemetry is not turned off
+  ansible.builtin.debug:
+    msg: "{{ codex_home }}/config.toml: {{ item }}. Set enabled = false by hand"
+  loop: "{{ codex_telemetry.stdout_lines | select('match', 'skipped: ') }}"

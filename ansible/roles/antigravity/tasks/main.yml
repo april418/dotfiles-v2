@@ -70,3 +70,6 @@
 
 - name: Set up global instructions
   ansible.builtin.import_tasks: instructions.yml
+
+- name: Set up settings
+  ansible.builtin.import_tasks: settings.yml
