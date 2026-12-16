@@ -50,8 +50,10 @@ codex_claude_hooks: "{{ (lookup('ansible.builtin.file', role_path + '/../claude/
 # rule-inventory-notice.py は、Codex に見せていない rule-inventory skill を勧めるので入れない。
 codex_shared_hooks:
   - dotfiles
+  - guard-banned-commands.py
   - guard-branch-base.sh
-  - guard-conventions.py
+  - guard-pnpm-overrides.py
+  - guard-publish.py
   - prune-evacuated.py
   - reload-claude-md.sh
   - save-session-state.sh

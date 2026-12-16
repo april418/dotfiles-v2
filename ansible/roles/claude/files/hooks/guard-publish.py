@@ -1,23 +1,10 @@
 #!/usr/bin/env python3
 # 実行権限は、配置するときに Ansible が付ける。
 # ruff: noqa: EXE001
-"""決まった作業の規則に反する Bash のコマンドを、動く前に止める PreToolUse フック。
+"""公開でないリポジトリに触れたセッションから、公開リポジトリへ push か gh で書き込む前に、ユーザーの確認に回す PreToolUse フック。
 
-次の 4 つは exit 2 で止め、理由と直し方を stderr でモデルに渡す。
-
-- corepack の呼び出しと、corepack がキャッシュした実行ファイルの直接の起動
-- ブランチにマージコミットを作りうる追従: --rebase の無い gh pr update-branch と git pull、git -C <dir> merge
-- pnpm の overrides を package.json に足すコミットと、package.json 側が残ったまま pnpm-workspace.yaml に足すコミット
-- 上限の無い override と、バージョン付きのセレクタの override を足すコミット。正しいこともあるので、セッションで 1 回だけ止めて
-  確かめることを渡し、同じコミットの打ち直しは通す
-
-公開でないリポジトリに触れたセッションから、公開リポジトリへ push か gh で書き込むときは、ユーザーの確認に回す。書く内容が社内の
-情報かは機械では決まらないので、出どころと行き先だけで決める。公開かどうかは GitHub に聞く。社内の名前の一覧は、公開リポジトリに
-置けず、手元に置いても漏れるので持たない。
-
-overrides をファイルの編集ではなくコミットで見るのは、sed や npm pkg set での書き換えも拾うためである。
-
-このスクリプトの不具合でツールを止めないよう、失敗したら通す。公開リポジトリへの書き込みだけは、確かめられなければ確認に回す。
+書く内容が社内の情報かは機械では決まらないので、出どころと行き先だけで決める。公開かどうかは GitHub に聞く。社内の名前の一覧は、
+公開リポジトリに置けず、手元に置いても漏れるので持たない。行き先も出どころも、確かめられなければ確認に回す。
 """
 
 import functools
@@ -30,37 +17,16 @@ import subprocess
 import sys
 import tempfile
 
+# 共通の部品を読む前に止めないと、~/.claude/hooks に __pycache__ ができる。
 sys.dont_write_bytecode = True
 
-GUARDED = re.compile(r"corepack|api\.github\.com|\b(?:merge|pull|commit|push|gh)\b")
-GIT_TIMEOUT = 15
+from command_guard import commands, git, git_call, positionals, run
+
+GUARDED = re.compile(r"api\.github\.com|\b(?:push|gh)\b")
 GH_TIMEOUT = 10
 GH_BATCH = 100
 
-# 後ろの語をコマンドとして動かすものと、値を次の語に取るオプション
-WRAPPERS = {
-    "sudo": {"-u", "-g"},
-    "env": {"-u", "-C"},
-    "nohup": set(),
-    "nice": {"-n"},
-    "exec": {"-a"},
-    "command": set(),
-    "time": set(),
-    "timeout": {"-s", "-k"},
-    "xargs": {"-I", "-n", "-P", "-L"},
-    "nvm exec": set(),
-    "mise exec": set(),
-    "mise x": set(),
-}
-# (コマンド, サブコマンド) の後ろの語をパッケージの実行ファイルとして動かすもの
-RUNNERS = {("npx", None), ("bunx", None), ("pnpx", None), ("npm", "exec"), ("npm", "x")} | {
-    (pm, sub) for pm in ("pnpm", "yarn") for sub in ("dlx", "exec")
-}
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
-COMMIT_VALUE_OPTS = {
-    *("-m", "--message", "-F", "--file", "-C", "--reuse-message", "-c", "--reedit-message", "-t", "--template"),
-    *("--author", "--date", "--fixup", "--squash", "--trailer", "--cleanup", "--pathspec-from-file"),
-}
 GH_GROUPS = {"pr", "issue", "release", "gist", "repo", "label", "discussion", "workflow", "variable"}
 GH_WRITES = {
     *(
@@ -83,41 +49,6 @@ GH_WRITES = {
 GH_STATE_ONLY = {"merge", "close", "reopen"}
 GH_TEXT = re.compile(r"-[bcFt]|--(?:body|body-file|comment|subject)(?:=|$)")
 
-COREPACK = (
-    "止めた: corepack を使わない。必要なバージョンは、nvm で選んだ Node.js に `npm install -g <pm>@<バージョン>` で入れる。"
-    "バージョンは package.json の packageManager に合わせる。corepack のシムが残っていて EEXIST で失敗するなら、先に"
-    "`corepack disable` で外す。"
-)
-UPDATE_BRANCH = (
-    "止めた: gh pr update-branch は既定で base をマージし、PR のブランチにマージコミットを作る。`--rebase` を付ける。"
-    "リモートのブランチを書き換える操作なので、先にユーザーの承認を得る。"
-)
-UPDATE_BRANCH_API = (
-    "止めた: この API は base をマージし、PR のブランチにマージコミットを作る。`gh pr update-branch <番号> --rebase` を使う。"
-    "リモートのブランチを書き換える操作なので、先にユーザーの承認を得る。"
-)
-PULL = "止めた: git pull は、書き方と設定によってマージコミットを作る。`--rebase` か `--ff-only` を付ける。"
-MERGE = "止めた: git merge を使わない。ブランチの統合は `git rebase <base>` で行う。"
-IN_PACKAGE = (
-    "止めた: {path} の pnpm.overrides に {keys} を書いている。pnpm 11 以降はここを読まない。"
-    "pnpm.overrides の全部を pnpm-workspace.yaml の overrides へ移し、package.json からは消す。"
-)
-IN_BOTH = (
-    "止めた: {path} に pnpm.overrides が残ったまま、pnpm-workspace.yaml の overrides に {keys} を足している。"
-    "pnpm 10 は package.json 側だけを使うので、足した分が効かない。package.json の分も全部 pnpm-workspace.yaml へ移す。"
-)
-CHECK_OVERRIDE = (
-    "止めた（1 回だけ）: 足した override を確かめる。\n{notes}\n"
-    "意図どおりなら、同じコミットを打ち直せば通る。違えば直してからコミットする。"
-)
-UNBOUNDED = (
-    "- {key}: {value} には上限が無く、次のメジャーまで上がりうる。跨がせないなら `>=4.1.0 <5` のように上限を付ける"
-)
-SELECTOR = (
-    "- {key} のセレクタは、解決されたバージョンではなく、依存元が宣言したレンジに当たる。当たる宣言があることを "
-    "`pnpm why` で確かめる"
-)
-SIBLING = "。同じパッケージの override {others} が既にあり、その値を直すほうが正しいこともある"
 CONFIRM = (
     "{why} {where}に書き込む内容に、社内の情報や私的な情報が無いかを見てから許可する。"
     "push するコミットは `git log -p HEAD --not --remotes` で見られる。"
@@ -159,293 +90,6 @@ NODES = (
 TEXT_OPTS = {"-m", "--message", "-b", "--body", "-t", "--title", "-c", "--comment", "-n", "--notes"}
 HEREDOC = re.compile(r"^([^\n]*)<<-?[ \t]*([\"']?)(\w+)\2([^\n]*)\n.*?^[ \t]*\3[ \t]*$", re.MULTILINE | re.DOTALL)
 INTERPRETER = re.compile(r"\b(?:python[\d.]*|node|ruby|perl|(?:ba|z|da)?sh|while|xargs)\b")
-
-
-def git(args, cwd):
-    """git の標準出力。失敗したら None。打ち切りは例外のまま上げ、確かめられなかったことを画面に出す。"""
-    done = subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, text=True, errors="replace", timeout=GIT_TIMEOUT, check=False
-    )
-    return done.stdout if done.returncode == 0 else None
-
-
-# ---- コマンドの読み方 ----
-
-
-def commands(ss, text, cwd):
-    """動くコマンドの (単語のリスト, 動くディレクトリ)。sudo などの前置きは外し、bash -c と eval の中も読む。"""
-    for words, where in ss.Lexer(text, cwd).expanded():
-        words = unwrap(ss, words)
-        name = os.path.basename(words[0]) if words else ""
-        if name in ss.shell.SHELLS | {"eval"}:
-            script = " ".join(words[1:]) if name == "eval" else ss.shell.shell_script(words[1:])
-            yield from commands(ss, script or "", where)
-        if words:
-            yield words, where
-
-
-def unwrap(ss, words):
-    k, wrapper = 0, None
-    while k < len(words):
-        w = words[k]
-        if w == "command" and words[k + 1 : k + 2] in (["-v"], ["-V"]):
-            return []
-        name = os.path.basename(w)
-        pair = " ".join([name, *words[k + 1 : k + 2]])
-        if pair in WRAPPERS:
-            wrapper = pair
-            k += 2
-        elif name in WRAPPERS:
-            wrapper = name
-            k += 1
-        elif ss.shell.ASSIGNMENT.match(w) or w in ss.shell.CD_PREFIXES:
-            k += 1
-        elif wrapper and w in WRAPPERS[wrapper]:
-            k += 2
-        # timeout の秒数、nvm exec の 22、mise exec の node@22
-        elif wrapper and re.match(r"-|v?\d[\d.]*[smhd]?$|[\w-]+@[\w.]+$", w):
-            k += 1
-        else:
-            break
-    return words[k:]
-
-
-def uses_corepack(words):
-    name = os.path.basename(words[0])
-    args = [w for w in words[1:] if not w.startswith("-")]
-    if name == "corepack":
-        return args[:1] != ["disable"]
-    if "/corepack/" in words[0]:
-        return True
-    if name == "node":
-        return bool(args) and "/corepack/" in args[0]
-    if (name, None) in RUNNERS:
-        target = args[:1]
-    else:
-        target = args[1:2] if args and (name, args[0]) in RUNNERS else []
-    return bool(target) and target[0].split("@")[0] == "corepack"
-
-
-def git_call(ss, words):
-    """(グローバルオプション, サブコマンド, 残りの引数)。git でなければ None。"""
-    if os.path.basename(words[0]) != "git":
-        return None
-    k = 1
-    while k < len(words) and words[k].startswith("-"):
-        k += 2 if words[k] in ss.shell.GIT_VALUE_OPTS else 1
-    # 実行時まで決まらない値を渡すと、git が別の場所を見る。
-    opts = [] if any(ss.UNKNOWN in w for w in words[1:k]) else words[1:k]
-    return opts, (words[k : k + 1] or [""])[0], words[k + 1 :]
-
-
-def positionals(args, value_opts):
-    found, k = [], 0
-    while k < len(args):
-        if args[k] == "--":
-            return found + args[k + 1 :]
-        # -qm のように、値を取る 1 文字のオプションを最後にまとめた形も、次の語を値に取る。
-        if args[k] in value_opts or (re.match(r"-[A-Za-z]{2,}$", args[k]) and f"-{args[k][-1]}" in value_opts):
-            k += 1
-        elif not args[k].startswith("-"):
-            found.append(args[k])
-        k += 1
-    return found
-
-
-# ---- マージコミット ----
-
-
-def allows_merge(args):
-    """マージコミットを作りうる git pull か。既定の動きは設定で変わるので、書かれたオプションだけで決める。"""
-    if {"--help", "-h", "--ff-only"} & set(args):
-        return False
-    rebase = False
-    for a in args:
-        if a in ("--rebase", "-r") or a.startswith("--rebase="):
-            rebase = a not in ("--rebase=false", "--rebase=no")
-        elif a == "--no-rebase":
-            rebase = False
-    return not rebase
-
-
-def check_merge(sub, args):
-    if sub == "merge" and not {"--abort", "--quit", "--ff-only"} & set(args):
-        return MERGE
-    return PULL if sub == "pull" and allows_merge(args) else None
-
-
-def check_update_branch(args):
-    if "--help" in args or "-h" in args:
-        return None
-    words = [a for a in args if not a.startswith("-")]
-    if "pr" in words and words[words.index("pr") + 1 :][:1] == ["update-branch"]:
-        rebase = any(a == "--rebase" or a == "--rebase=true" for a in args)
-        return None if rebase else UPDATE_BRANCH
-    if "api" in words:
-        text = " ".join(args)
-        if re.search(r"pulls/[^/\s]+/update-branch\b", text):
-            return UPDATE_BRANCH_API
-        if "updatePullRequestBranch" in text and "REBASE" not in text:
-            return UPDATE_BRANCH_API
-    return None
-
-
-# ---- pnpm の overrides ----
-
-
-def package_json(text):
-    try:
-        data = json.loads(text or "{}")
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def package_overrides(data):
-    pnpm = data.get("pnpm")
-    found = pnpm.get("overrides") if isinstance(pnpm, dict) else None
-    return found if isinstance(found, dict) else {}
-
-
-def declared_manager(data):
-    """package.json が宣言する <名前>@<バージョン>。"""
-    engines = data.get("devEngines")
-    engine = engines.get("packageManager") if isinstance(engines, dict) else None
-    if isinstance(engine, list):
-        engine = next((e for e in engine if isinstance(e, dict) and e.get("name") == "pnpm"), None)
-    declared = data.get("packageManager")
-    if not declared and isinstance(engine, dict):
-        declared = f"{engine.get('name')}@{engine.get('version', '')}"
-    return str(declared or "")
-
-
-def reads_workspace(declared):
-    """pnpm-workspace.yaml の overrides を読む pnpm のプロジェクトか。10.5 より前は package.json しか読まない。"""
-    if not declared:
-        return True
-    name, _, version = declared.partition("@")
-    numbers = [int(n) for n in re.findall(r"\d+", version)[:2]]
-    return name == "pnpm" and (not numbers or numbers + [99] >= [10, 5])
-
-
-def workspace_overrides(text):
-    """pnpm-workspace.yaml の overrides。標準ライブラリに YAML の読み手が無いので、1 行 1 項目の形だけを読む。"""
-    found, inside = {}, False
-    for line in (text or "").splitlines():
-        if re.match(r"\S", line) and not line.startswith("#"):
-            inside = bool(re.match(r"""(['"]?)overrides\1\s*:\s*(?:#.*)?$""", line))
-        elif inside:
-            m = re.match(r"""\s+(?:'([^']+)'|"([^"]+)"|([^\s'"#][^:]*))\s*:\s+(?:'([^']*)'|"([^"]*)"|([^#]*))""", line)
-            if m:
-                found[m.group(1) or m.group(2) or m.group(3)] = (m.group(4) or m.group(5) or m.group(6) or "").strip()
-    return found
-
-
-def unbounded(value):
-    if re.match(r"-$|\$|[a-z+]+:", value):
-        return False
-    parts = [p.strip() for p in value.split("||")]
-    return any(p in ("", "*", "x", "latest") or (p.startswith(">") and "<" not in p) for p in parts)
-
-
-def selected(key):
-    """セレクタが指すパッケージの名前。a>b@1 は b を指す。>=1 の > は区切りではない。"""
-    return re.match(r"@?[^@]*", target(key)).group(0)
-
-
-def target(key):
-    return re.split(r">(?=[^\s=\d<>])", key)[-1]
-
-
-def changed(new, old):
-    return {k: v for k, v in new.items() if old.get(k) != v}
-
-
-def committed_paths(ss, opts, args, added, cwd):
-    """コミットに入るパスの (作業ツリーの中身で入るもの, index の中身で入るもの)。リポジトリのルートから書く。
-
-    added は同じコマンドの git add の引数の並び。まだ動いていないので、足されるパスは作業ツリーから探す。
-    """
-
-    def names(*command):
-        return {p for p in (git([*opts, *command], cwd) or "").split("\0") if p}
-
-    def specs(values):
-        return [":/"] if any(ss.UNKNOWN in v for v in values) else values
-
-    def tree(paths):
-        return names("diff", "--name-only", "-z", "HEAD", "--", *paths)
-
-    only = specs(positionals(args, COMMIT_VALUE_OPTS))
-    found = set()
-    for values in added:
-        paths = specs(positionals(values, {"--chmod", "--pathspec-from-file"})) or [":/"]
-        found |= tree(paths)
-        found |= names("ls-files", "-z", "--others", "--exclude-standard", "--full-name", "--", *paths)
-    if any(re.match(r"--all$|-[A-Za-z]*a", a) for a in args):
-        found |= tree([":/"])
-    if only:
-        found |= tree(only)
-        # パスを書いたコミットには、ほかのステージ済みの変更は入らない。
-        if not {"-i", "--include"} & set(args):
-            return found & (tree(only) | names("ls-files", "-z", "--others", "--full-name", "--", *only)), set()
-    return found, names("diff", "--name-only", "-z", "--cached") - found
-
-
-def check_overrides(ss, opts, args, added_here, cwd):
-    """(止める理由, 確かめることの並び)。"""
-    top = (git([*opts, "rev-parse", "--show-toplevel"], cwd) or "").strip()
-    if not top:
-        return None, []
-    from_tree, from_index = committed_paths(ss, opts, args, added_here, cwd)
-    names = ("package.json", "pnpm-workspace.yaml")
-    folders = {os.path.dirname(p) for p in from_tree | from_index if os.path.basename(p) in names}
-
-    def after(path):
-        if path not in from_tree:
-            return git(["show", f":{path}" if path in from_index else f"HEAD:{path}"], top)
-        try:
-            with open(os.path.join(top, path), encoding="utf-8", errors="replace") as f:
-                return f.read()
-        except OSError:
-            return None
-
-    notes = []
-    for folder in sorted(folders):
-        package, workspace = (os.path.join(folder, n) for n in names)
-        data = package_json(after(package))
-        # 子のパッケージに宣言が無ければ、リポジトリのルートの宣言が効く。
-        if not reads_workspace(declared_manager(data) or declared_manager(package_json(after("package.json")))):
-            continue
-        in_package = package_overrides(data)
-        added = changed(in_package, package_overrides(package_json(git(["show", f"HEAD:{package}"], top))))
-        if added:
-            return IN_PACKAGE.format(path=package, keys="、".join(added)), []
-        before = workspace_overrides(git(["show", f"HEAD:{workspace}"], top))
-        added = changed(workspace_overrides(after(workspace)), before)
-        if added and in_package:
-            return IN_BOTH.format(path=package, keys="、".join(added)), []
-        for key, value in added.items():
-            if unbounded(value):
-                notes.append(UNBOUNDED.format(key=key, value=value))
-            others = [k for k in before if k != key and selected(k) == selected(key)]
-            if key not in before and "@" in target(key)[1:]:
-                sibling = SIBLING.format(others="、".join(others)) if others else ""
-                notes.append(SELECTOR.format(key=key) + sibling)
-    return None, notes
-
-
-def first_time(ss, session_id, notes):
-    digest = hashlib.sha256("\n".join(notes).encode()).hexdigest()
-    state = ss.load_json(session_id, "conventions", {"overrides": []})
-    if digest in state["overrides"]:
-        return False
-    state["overrides"].append(digest)
-    ss.save_json(session_id, "conventions", state)
-    return True
-
-
-# ---- 公開するリポジトリへの書き込み ----
 
 
 def github_repo(url):
@@ -823,8 +467,8 @@ def is_codex(payload):
     return "turn_id" in payload
 
 
-def check_publish(ss, payload, command):
-    """公開リポジトリへの書き込みで、ユーザーに確かめてもらうこと。要らなければ None。"""
+def check(ss, payload, command):
+    """Claude Code ではユーザーの確認を求め、None を返す。確認を出せない Codex では、止める理由を返す。"""
     seen = {}
     try:
         targets = find_targets(ss, command, payload.get("cwd") or ".")
@@ -845,78 +489,13 @@ def check_publish(ss, payload, command):
         why = UNCHECKED
     known = [t for t in targets if seen.get(t)]
     where = f"公開リポジトリ {'、'.join(known)} " if known else "公開されうる場所"
-    return (NO_PROMPT if is_codex(payload) else CONFIRM).format(why=why, where=where)
-
-
-# ---- 入口 ----
-
-
-def check_rules(ss, payload, command):
-    """作業の規則に反していれば、その理由。"""
-    cwd = payload.get("cwd") or "."
-    notes, added = [], []
-    for words, where in commands(ss, command, cwd):
-        if uses_corepack(words):
-            return COREPACK
-        call = git_call(ss, words)
-        if not call:
-            continue
-        opts, sub, args = call
-        reason = check_merge(sub, args)
-        if sub == "add":
-            added.append(args)
-        elif sub == "commit" and "--dry-run" not in args and not reason:
-            reason, more = check_overrides(ss, opts, args, added, where)
-            notes += more
-        if reason:
-            return reason
-    for args, _ in ss.gh_commands(command, cwd):
-        reason = check_update_branch(args)
-        if reason:
-            return reason
-    if notes and payload.get("session_id") and first_time(ss, payload["session_id"], notes):
-        return CHECK_OVERRIDE.format(notes="\n".join(notes))
+    if is_codex(payload):
+        return NO_PROMPT.format(why=why, where=where)
+    decision = {"hookEventName": "PreToolUse", "permissionDecision": "ask"}
+    decision["permissionDecisionReason"] = CONFIRM.format(why=why, where=where)
+    print(json.dumps({"hookSpecificOutput": decision}, ensure_ascii=False))
     return None
 
 
-def check(payload):
-    """(理由, ユーザーの確認に回すか, 起きた例外)。止めないなら理由は None。"""
-    command = str((payload.get("tool_input") or {}).get("command") or "")
-    if payload.get("tool_name") != "Bash" or not GUARDED.search(command):
-        return None, False, None
-    import session_scope as ss
-
-    reason = failed = None
-    try:
-        reason = check_rules(ss, payload, command)
-    except Exception as e:  # noqa: BLE001
-        failed = e
-    if reason:
-        return reason, False, None
-    confirm = check_publish(ss, payload, command)
-    return confirm, bool(confirm) and not is_codex(payload), failed
-
-
-def main():
-    try:
-        reason, ask, failed = check(json.load(sys.stdin))
-    except Exception as e:  # noqa: BLE001
-        reason, ask, failed = None, False, e
-    if ask:
-        decision = {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": reason}
-        print(json.dumps({"hookSpecificOutput": decision}, ensure_ascii=False))
-    elif reason:
-        print(reason, file=sys.stderr)
-        sys.exit(2)
-    elif failed:
-        # exit 1 はツールを止めず、ユーザーにだけ知らせる。例外の文面には、パスやリポジトリの名前が入りうる。
-        line = failed.__traceback__
-        while line and line.tb_next:
-            line = line.tb_next
-        at = f"{os.path.basename(line.tb_frame.f_code.co_filename)}:{line.tb_lineno}" if line else ""
-        print(f"guard-conventions が失敗した（{type(failed).__name__} {at}）", file=sys.stderr)
-        sys.exit(1)
-
-
 if __name__ == "__main__":
-    main()
+    run(GUARDED, check)

@@ -409,17 +409,17 @@ PR と Issue の今の状態は `gh api graphql` で GitHub に聞く（5 秒で
 
 ## 作業の規則に反するコマンドを止めるフック
 
-`files/hooks/guard-conventions.py` は、Bash のコマンドが動く前（`PreToolUse`）に次のものを止める。最後の行だけはユーザーの確認画面に回し、
-ほかは直し方を Claude に渡す。Codex にも登録する。
+`files/hooks/` の次の 3 本は、Bash のコマンドが動く前（`PreToolUse`）に次のものを止める。`guard-publish.py` はユーザーの確認画面に回し、
+ほかは直し方を Claude に渡す。コマンドの読み方と失敗したときの扱いは `command_guard.py` に置き、3 本が import する。Codex にも登録する。
 
-| 止めるもの                                                                                                         | 通し方                                                         |
-| ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `corepack` の呼び出し（`disable` を除く）と、corepack がキャッシュした実行ファイルの直接の起動                     | 必要なバージョンを `npm install -g` で入れる                   |
-| `--rebase` の無い `gh pr update-branch` と、同じことをする API                                                     | `--rebase` を付ける                                            |
-| `--rebase` も `--ff-only` も無い `git pull`、`git -C <dir> merge`                                                  | `--rebase` か `--ff-only` を付ける。統合は `git rebase` で行う |
-| package.json の `pnpm.overrides` に足すか値を変えるコミット、それが残ったまま `pnpm-workspace.yaml` に足すコミット | 全部を `pnpm-workspace.yaml` の `overrides` へ移す             |
-| 上限の無い override と、バージョン付きのセレクタの override を足すコミット                                         | 1 回だけ止める。確かめて、意図どおりなら同じコミットを打ち直す |
-| 公開でないリポジトリに触れたセッションからの、公開リポジトリへの push と `gh` の書き込み                           | 内容を見て、確認画面で許可する                                 |
+| フック                     | 止めるもの                                                                                                         | 通し方                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `guard-banned-commands.py` | `corepack` の呼び出し（`disable` を除く）と、corepack がキャッシュした実行ファイルの直接の起動                     | 必要なバージョンを `npm install -g` で入れる                   |
+| `guard-banned-commands.py` | `--rebase` の無い `gh pr update-branch` と、同じことをする API                                                     | `--rebase` を付ける                                            |
+| `guard-banned-commands.py` | `--rebase` も `--ff-only` も無い `git pull`、`git -C <dir> merge`                                                  | `--rebase` か `--ff-only` を付ける。統合は `git rebase` で行う |
+| `guard-pnpm-overrides.py`  | package.json の `pnpm.overrides` に足すか値を変えるコミット、それが残ったまま `pnpm-workspace.yaml` に足すコミット | 全部を `pnpm-workspace.yaml` の `overrides` へ移す             |
+| `guard-pnpm-overrides.py`  | 上限の無い override と、バージョン付きのセレクタの override を足すコミット                                         | 1 回だけ止める。確かめて、意図どおりなら同じコミットを打ち直す |
+| `guard-publish.py`         | 公開でないリポジトリに触れたセッションからの、公開リポジトリへの push と `gh` の書き込み                           | 内容を見て、確認画面で許可する                                 |
 
 `pnpm-workspace.yaml` の `overrides` は pnpm 10.5 から効く。10 では package.json 側があるとそちらだけが使われ、11 では package.json 側が
 無視される（9.15.9・10.4.1・10.5.2・10.33.0・11.28.5 で実測）。package.json が 10.5 より前の pnpm か別のパッケージマネージャーを

@@ -244,7 +244,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/guard-conventions.py",
+            "command": "$HOME/.claude/hooks/guard-banned-commands.py",
+            "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/guard-pnpm-overrides.py",
+            "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/guard-publish.py",
             "timeout": 60
           }
         ]
