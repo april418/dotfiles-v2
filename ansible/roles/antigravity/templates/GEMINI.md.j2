@@ -16,11 +16,12 @@ description: 応答の言語、作業の範囲、承認の取り方、検証な�
 - Claude Code の権限設定とフックは効かない。本文で権限設定やフックが止めるとしている操作（`rm` など）も
   ここでは止まらないので、止められなくても行わない。
 - {% for section in antigravity_excluded_sections %}「{{ section }}」{% endfor %}の節は収録していない。
-  口調の指定は無い。コード中の文字列とコメント、コミットメッセージ、PR 本文、文書は常体で書く。
-- `~/.claude/rules/` の規則も収録していない。コードコメントを書く前に `code-comments.md` を、覚えておくことの
+- 「{{ antigravity_character_section }}」の節と選択したキャラクターは、`~/.gemini/config/rules/` の `character-common.md` と
+  `character.md` に分けて収録している。本文がコンテキストに無ければ、応答を書く前に読む。
+- `~/.claude/rules/` のほかの規則は収録していない。コードコメントを書く前に `code-comments.md` を、覚えておくことの
   置き場所を決める前に `memory-placement.md` を、あれば読む。
 - `evacuate` が無い環境では削除を別コマンドで代行せず、復元可能な退避方法を先に決める。
 - このファイルは dotfiles のプレイブックが上書きする。すべてのプロジェクトに効く規則を足すときは、ここに書かずに
-  `~/.gemini/config/rules/` に frontmatter つきの .md を置く。
+  `~/.gemini/config/rules/` に、上の 2 つとは別の名前で frontmatter つきの .md を置く。
 
 {{ antigravity_shared_instructions }}

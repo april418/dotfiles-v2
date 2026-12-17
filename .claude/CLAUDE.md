@@ -49,7 +49,9 @@
   除外の名前が古いと外したはずの md が Codex に配られる
 - `files/AGENTS.md` は、`ansible/roles/antigravity/vars/main.yml` の `antigravity_excluded_sections` に挙げた節を除き、
   antigravity ロールが `~/.gemini/GEMINI.md` にもする。節を足したり見出しを変えたりしたら、`agy` に渡すかを決めて
-  この一覧も直す。`agy` は 24,000 バイトで切り捨てるので、ロールは上限を超えた指示を置かない
+  この一覧も直す。「キャラクター」の節と選んだキャラクターは、同じロールが `~/.gemini/config/rules/` に分けて置く。
+  `agy` は 1 つのファイルを 24,000 バイトで切り捨てるので、ロールは上限を超えた指示を置かない。`files/characters/` は、
+  表の桁揃えの空白を除いてこの大きさに収める
 - **このファイルを消さない。** リポジトリに CLAUDE.md が 1 つも無いと、
   Claude Code は `files/AGENTS.md` をこのリポジトリの指示として読み込む
 

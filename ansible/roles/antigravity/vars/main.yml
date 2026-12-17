@@ -16,12 +16,31 @@ antigravity_settings:
   showFeedbackSurvey: false
 # agy は 1 つのファイルをこのバイト数で切り捨てる。設定では変えられない。
 antigravity_instructions_max_bytes: 24000
-# claude ロールの files/AGENTS.md のうち、agy に渡さない節の見出し。Claude Code の機能を前提にした手順と、
-# 配布するキャラクターのファイルだけで上限を超えるキャラクターの節を外す。
+# 1 つのファイルには収まらないので、キャラクターを分ける。config/rules/ の .md は、先頭に trigger が無いと知らせずに捨てられる。
+# shorten は、上限を超えたときに縮める元を知らせる文面である。
+antigravity_instruction_files:
+  - src: GEMINI.md.j2
+    dest: "{{ antigravity_instructions_dir }}/GEMINI.md"
+    shorten: ansible/roles/claude/files/AGENTS.md (or add a section to antigravity_excluded_sections)
+  - src: character-common.md.j2
+    dest: "{{ antigravity_instructions_dir }}/config/rules/character-common.md"
+    shorten: the {{ antigravity_character_section }} section of ansible/roles/claude/files/AGENTS.md
+  - src: character.md.j2
+    dest: "{{ antigravity_instructions_dir }}/config/rules/character.md"
+    shorten: ansible/roles/claude/files/characters/{{ claude_character_selected }}.md
+# claude ロールの files/AGENTS.md のうち、character-common.md に分ける節の見出し。
+antigravity_character_section: キャラクター
+# 同じく、agy に渡さない節の見出し。Claude Code の機能を前提にした手順を外す。
 antigravity_excluded_sections:
-  - キャラクター
   - 作業の途中で発言が届いたとき
   - 判断ログ
   - サブエージェント
-antigravity_excluded_sections_pattern: '(?ms)^## (?:{{ antigravity_excluded_sections | map("regex_escape") | join("|") }})\n.*?(?=^## |\Z)'
-antigravity_shared_instructions: "{{ lookup('ansible.builtin.file', role_path + '/../claude/files/AGENTS.md') | regex_replace(antigravity_excluded_sections_pattern, '') }}"
+antigravity_excluded_sections_pattern: '(?ms)^## (?:{{ (antigravity_excluded_sections + [antigravity_character_section]) | map("regex_escape") | join("|") }})\n.*?(?=^## |\Z)'
+antigravity_character_section_pattern: '(?ms)^## {{ antigravity_character_section | regex_escape }}\n.*?(?=^## |\Z)'
+# 表の桁揃えの空白と罫線。意味を持たないのに、キャラクターのファイルを上限より大きくするので詰める。
+antigravity_table_space_pattern: ' {2,}(?=\|)'
+antigravity_table_rule_pattern: '(?<=\| )-{4,}(?= *\|)'
+antigravity_agents: "{{ lookup('ansible.builtin.file', role_path + '/../claude/files/AGENTS.md') }}"
+antigravity_shared_instructions: "{{ antigravity_agents | regex_replace(antigravity_excluded_sections_pattern, '') }}"
+antigravity_character_common: "{{ antigravity_agents | regex_search(antigravity_character_section_pattern) | regex_replace(antigravity_table_rule_pattern, '---') | regex_replace(antigravity_table_space_pattern, ' ') | trim }}"
+antigravity_character: "{{ lookup('ansible.builtin.file', role_path + '/../claude/files/characters/' + claude_character_selected + '.md') | regex_replace(antigravity_table_rule_pattern, '---') | regex_replace(antigravity_table_space_pattern, ' ') }}"
