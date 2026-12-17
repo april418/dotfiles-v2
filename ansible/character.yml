@@ -12,3 +12,8 @@
       ansible.builtin.include_role:
         name: codex
         tasks_from: instructions
+
+    - name: Regenerate Antigravity global instructions
+      ansible.builtin.include_role:
+        name: antigravity
+        tasks_from: instructions

@@ -1,27 +1,41 @@
 ---
+# ansible/character.yml（dotfiles character set）もこのファイルを流す。
+- name: Select the shared character for Antigravity
+  ansible.builtin.include_role:
+    name: claude
+    tasks_from: select
+  when: claude_character_selected is not defined
+
+- name: Ensure Antigravity instruction directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+  loop: "{{ antigravity_instruction_files | map(attribute='dest') | map('dirname') | unique }}"
+
 - name: Set up global instructions
   vars:
-    antigravity_instructions: "{{ lookup('ansible.builtin.template', 'GEMINI.md.j2') }}"
+    antigravity_instructions: "{{ lookup('ansible.builtin.template', item.src) }}"
     antigravity_instructions_bytes: "{{ antigravity_instructions.encode('utf-8') | length }}"
   block:
-    - name: Ensure Gemini home exists
-      ansible.builtin.file:
-        path: "{{ antigravity_instructions_dir }}"
-        state: directory
-
     - name: Install global instructions for Antigravity
       ansible.builtin.copy:
         content: "{{ antigravity_instructions }}"
-        dest: "{{ antigravity_instructions_dir }}/GEMINI.md"
+        dest: "{{ item.dest }}"
         mode: "0644"
         follow: true
         backup: true
+      loop: "{{ antigravity_instruction_files }}"
+      loop_control:
+        label: "{{ item.dest }}"
       when: antigravity_instructions_bytes | int <= antigravity_instructions_max_bytes
 
     # 超えたまま置くと、agy は後ろの節を知らせずに落とす。止めると後のロールと適用の記録まで飛ぶので、置かずに知らせる。
     - name: Debug global instructions are too large
       ansible.builtin.debug:
         msg: >-
-          GEMINI.md is {{ antigravity_instructions_bytes }} bytes, over the {{ antigravity_instructions_max_bytes }} byte limit of
-          Antigravity; not installed. Add a section to antigravity_excluded_sections and rerun
+          {{ item.dest }} would be {{ antigravity_instructions_bytes }} bytes, over the {{ antigravity_instructions_max_bytes }} byte
+          limit of Antigravity; not installed, and any older copy stays in effect. Shorten {{ item.shorten }} and rerun
+      loop: "{{ antigravity_instruction_files }}"
+      loop_control:
+        label: "{{ item.dest }}"
       when: antigravity_instructions_bytes | int > antigravity_instructions_max_bytes

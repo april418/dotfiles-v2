@@ -63,8 +63,8 @@ Claude Code の権限設定は Codex には適用されない。hook と subagen
 skill など、収録していない Claude 側のファイルは、存在して利用できる場合だけ参照する。
 
 `dotfiles character set <名前>` は Claude Code のキャラクターを配置した後、
-Codex のグローバル指示も再生成する。`none` を選ぶと両方でキャラクターを使わない。
-この処理では Codex CLI や Node.js をインストールしない。
+Codex と Antigravity CLI のグローバル指示も再生成する。`none` を選ぶと、どれもキャラクターを使わない。
+この処理では Codex CLI・Node.js・Antigravity CLI をインストールしない。
 
 同じロールで Codex CLI（`@openai/codex`）も固定バージョンでインストールする。
 配置先は `~/.local/share/codex`（`XDG_DATA_HOME` があればその下）で、
@@ -166,6 +166,7 @@ Codex / ChatGPT デスクトップの Settings → Import にある Claude Code 
 
 応答のキャラクターは `ansible/roles/claude/files/characters/` から 1 つ選び、
 `~/.claude/rules/character.md` に置く。既定は `zundamon`、`none` でキャラクターを使わない。
+選んだキャラクターは Codex と Antigravity CLI のグローバル指示にも入る。
 
 まだ選んでいなければ、プレイブック（`install` を含む）がロールを流す前に名前を聞く。Enter で既定になる。
 選んだキャラクターは `~/.local/state/dotfiles/claude-character.json`（`XDG_STATE_HOME` があればその下）に
@@ -191,6 +192,8 @@ dotfiles character set pico
 - `characters/zundamon.md` と同じく「プロフィール」「文末と言い回し」「場面ごとの反応」の節を書く。
   振る舞いの規則は `files/AGENTS.md` の「場面ごとの振る舞い」にあり、キャラクターのファイルは声だけを持つ
 - 「場面ごとの反応」の場面の名前は `AGENTS.md` の表と揃える。反応の言葉が要らない場面は「入れない」と書く
+- Antigravity CLI が 1 つのファイルから読む 24,000 バイトに収める。表の桁揃えの空白は配るときに詰めるので数えない。
+  超えるとテストが落ちる
 
 ## Claude Code のプラグイン
 
@@ -566,19 +569,30 @@ Linux では、`install.sh` が使う `unzip` と `gpg` を先に sudo でパッ
 `~/.local/bin` は PATH の末尾にあるので、Homebrew や古い Antigravity のデスクトップアプリが入れた別の `agy` が PATH にあると、
 そちらが使われる。固定したバージョンを使うときは、別の `agy` を取り除く。
 
-同じロールで、`agy` のグローバル指示 `~/.gemini/GEMINI.md` も置く。Claude Code と共有する `ansible/roles/claude/files/AGENTS.md` から
-`antigravity_excluded_sections`（`ansible/roles/antigravity/vars/main.yml`）に挙げた節を除き、実行環境の違いの説明を先頭に足して作る。
-`agy` は 1 つのファイルを 24,000 バイトで切り捨て、上限を変える設定は公式の文書にも設定ファイルのスキーマにも無い。このため、
-Claude Code の機能を前提にした節、キャラクター、`files/rules/` の規則は入れていない。それでも上限を超えたときは、置かずに知らせる。
+同じロールで、`agy` のグローバル指示も置く。`agy` は 1 つのファイルを 24,000 バイトで切り捨て、上限を変える設定は公式の文書にも
+設定ファイルのスキーマにも無いので、Claude Code と共有する原本から次の 3 つのファイルを作る。
+
+| 配置先                                       | 中身                                                                                                                                        |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `~/.gemini/GEMINI.md`                        | `ansible/roles/claude/files/AGENTS.md`。先頭に実行環境の違いの説明を足し、「キャラクター」の節と `antigravity_excluded_sections` の節を除く |
+| `~/.gemini/config/rules/character-common.md` | `AGENTS.md` の「キャラクター」の節                                                                                                          |
+| `~/.gemini/config/rules/character.md`        | 選択したキャラクター                                                                                                                        |
+
+Claude Code の機能を前提にした節（`ansible/roles/antigravity/vars/main.yml` の `antigravity_excluded_sections`）と、`files/rules/` の規則は
+入れていない。キャラクターの 2 つは、表の桁揃えの空白を詰めて置く。詰めないと `pico` が上限を超える。上限を超えたファイルは置かずに知らせる。
 `AGENTS.md` の見出しを変えたり節を足したりしたら、`antigravity_excluded_sections` も見直す。一覧の見出しが `AGENTS.md` にあることと、
-大きさが上限に収まることは、`tests/test_antigravity_instructions.py` が CI で確かめる。
+どのキャラクターでも上限に収まることは、`tests/test_antigravity_instructions.py` が CI で確かめる。
 
-常に読む規則には、ファイルごとの上限とは別に、合計 20,000 トークンの枠がある。プロジェクトの `AGENTS.md` などと合わせて枠を超えると、
-`agy` は大きいファイルから順に、本文の代わりにパスと `description` だけを読み込む。`GEMINI.md` の先頭の `description` はこのときに使われる。
+常に読む規則には、ファイルごとの上限とは別に、合計 20,000 トークンの枠がある。`agy` の記録ではトークン数がバイト数の 3 分の 1 ほどで、
+この数え方だと `pico` を選んだときに 3 つのファイルで約 15,900 トークンを使う。プロジェクトの `AGENTS.md` などと合わせて枠を超えると、
+`agy` は大きいファイルから順に、本文の代わりにパスと `description` だけを読み込む。各ファイルの先頭の `description` はこのときに使われる。
+`pico` を選んだときに残る枠は約 12,000 バイトである。3 つのうちで最も大きいのは `GEMINI.md` なので、プロジェクトの規則がこれを超えると、
+承認の取り方などを書いた `GEMINI.md` がキャラクターより先に本文から外れることがある。
 
-`GEMINI.md` は Antigravity のアプリと IDE も読む。手で書いた `GEMINI.md` があればプレイブックが置き換え、前の内容は Ansible の
+3 つのファイルは Antigravity のアプリと IDE も読む。同じ名前のファイルを手で書いていればプレイブックが置き換え、前の内容は Ansible の
 バックアップとして同じディレクトリに残る。`agy` の `/learn` で `~/.gemini/GEMINI.md` に保存した規則も次に流したときに置き換わるので、
-すべてのプロジェクトに効く規則を足すときは `~/.gemini/config/rules/` に置く。
+すべてのプロジェクトに効く規則を足すときは `~/.gemini/config/rules/` に別の名前で置く。先頭の frontmatter に `trigger: always_on` を
+書かないと、`agy` は常に読む規則として扱わない。
 `codex` ロールが `~/.agents/skills` に置く skill も、公式の文書では `agy` の読み込み先に入っている。
 
 仕様: [Rules](https://antigravity.google/docs/rules)、
