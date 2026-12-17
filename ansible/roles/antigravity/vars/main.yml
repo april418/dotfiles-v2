@@ -1,6 +1,6 @@
 ---
 # dotfiles: tags https://github.com/google-antigravity/antigravity-cli
-antigravity_version: "1.5.27"
+antigravity_version: "1.5.28"
 # XDG_DATA_HOME が空文字のときも既定値に倒す。
 antigravity_dir: "{{ ansible_facts['env'].XDG_DATA_HOME | default(ansible_facts['env'].HOME + '/.local/share', true) }}/antigravity-cli"
 # dotfiles の antigravity_version() は、~/.local/bin/agy に書かれたこのパスからバージョンを読む。
