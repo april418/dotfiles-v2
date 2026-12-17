@@ -6,6 +6,9 @@
 bash -c "$(curl -L g.oftn.lv/dtfls)"
 ```
 
+リポジトリは `DOTPATH`、無ければ `~/.dotfiles` に clone する。`dotfiles` コマンドも同じ順に checkout を探し、どちらにも
+無いときだけ、最後にプレイブックを流した checkout（`~/.local/state/dotfiles/applied.json` の記録）を使う。
+
 ## 固定バージョン
 
 ロールが入れるツールの多くは、ロールの `vars/main.yml` に書いたバージョンで固定する。プレイブックはどのマシンでも

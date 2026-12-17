@@ -6,10 +6,10 @@ _dotfiles_checkout() {
   local applied=${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/applied.json repo top
   local -a candidates
   REPLY=
-  # record.yml の to_nice_json は ASCII 以外を \uXXXX で書くので、(g:e:) で戻す。
-  [[ -r $applied && $(<$applied) =~ '"repo": *"([^"]*)"' ]] && candidates+=("${(g:e:)match[1]}")
   [[ -n $DOTPATH ]] && candidates+=("$DOTPATH")
   candidates+=("$HOME/.dotfiles")
+  # record.yml の to_nice_json は ASCII 以外を \uXXXX で書くので、(g:e:) で戻す。
+  [[ -r $applied && $(<$applied) =~ '"repo": *"([^"]*)"' ]] && candidates+=("${(g:e:)match[1]}")
   for repo in $candidates; do
     [[ -d $repo ]] && top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || continue
     REPLY=$top

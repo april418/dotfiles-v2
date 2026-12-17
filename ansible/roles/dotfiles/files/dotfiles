@@ -252,22 +252,23 @@ def label(repo):
 def locate():
     """(checkout のルート, 適用記録) を返す。
 
-    適用記録が別の checkout のものなら None にする。見つからなければ (None, None)。
+    適用記録は別の checkout から流したものでも返すので、記録のコミットがこの checkout にあるとは限らない。
+    checkout が見つからなければ (None, None)。
     """
     applied = read_json(APPLIED_FILE)
     if applied and not (isinstance(applied.get("repo"), str) and isinstance(applied.get("commit"), str)):
         applied = None
-    candidates = [applied["repo"]] if applied else []
-    if os.environ.get("DOTPATH"):
-        candidates.append(os.environ["DOTPATH"])
+    # install が使う場所を先に見る。適用記録を先にすると、開発用の checkout からプレイブックを流しただけで、
+    # pull や bump の対象がそちらへ移る。記録は、DOTPATH を指定して入れた後に DOTPATH の無いシェルで使う。
+    candidates = [os.environ["DOTPATH"]] if os.environ.get("DOTPATH") else []
     candidates.append(DEFAULT_REPO)
+    if applied:
+        candidates.append(applied["repo"])
     for candidate in candidates:
         if not os.path.isdir(candidate):
             continue
         top = git(candidate, "rev-parse", "--show-toplevel")
         if top:
-            if applied and os.path.realpath(applied["repo"]) != os.path.realpath(top):
-                applied = None
             return top, applied
     return None, None
 
