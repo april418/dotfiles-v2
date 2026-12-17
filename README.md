@@ -43,6 +43,52 @@ dotfiles bump --steps apply        # PR をマージした後に、ほかのマ�
 終わったら、その回の dotfiles の適用は流さない。bump は固定値のブランチや書き換えた固定値を残して止まりうるためで、
 同じ理由で、checkout が master 以外にあるときと `ansible/` にコミットしていない変更があるときは、update は適用を出さない。
 
+## Agent ごとに配るもの
+
+Claude Code・Codex・Antigravity CLI（`agy`）への指示は、`ansible/roles/claude/files/` の同じファイルから作る。
+このファイルを直してプレイブックを流すと、3 つの Agent への指示がまとめて更新される。
+
+Claude Code にはすべてを配る。Codex と `agy` には Claude Code の機能が無いと使えないものを除いて配る。
+`agy` は常に読める指示の量にも上限があるので、Codex よりも配るものが少ない。
+
+| 配るもの                                                           | Claude Code | Codex            | `agy`                |
+| ------------------------------------------------------------------ | ----------- | ---------------- | -------------------- |
+| 共通の指示（言語や承認の取り方など、どのプロジェクトでも守ること） | 配る        | 配る             | 3 つの節を除いて配る |
+| 選んだキャラクターの口調                                           | 配る        | 配る             | 配る                 |
+| コードコメントの書き方と、覚えておくことの置き場所の規則           | 配る        | 配る             | 配らない             |
+| skill（コミットや PR の作成などの手順）                            | 配る        | 一部を除いて配る | Codex と同じ         |
+| subagent の定義                                                    | 配る        | 一部を除いて配る | 配らない             |
+| フック（規則に反するコマンドを止めるスクリプトなど）               | 配る        | 一部を除いて配る | 配らない             |
+
+### Codex に配らないもの
+
+- `orchestrate`・`rule-inventory`・`token-usage` の skill。Claude Code の subagent、メモリ、会話の記録を使う手順である
+- `explore.md` の subagent。Claude Code に組み込まれた subagent のモデルを変えるだけの定義である
+- Claude Code の会話の記録を読むフック、上の skill のためのフック、利用枠の消費率を記録する `usage-limit-log`
+
+### `agy` に配らないもの
+
+- 共通の指示のうち「作業の途中で発言が届いたとき」「判断ログ」「サブエージェント」の節。`agy` に配っていない skill・フック・subagent を使う手順である
+- コードコメントの書き方と、覚えておくことの置き場所の規則。`agy` が常に読む指示には合計 20,000 トークンの枠があり、
+  足すとプロジェクトごとの指示に使える分がほとんど残らない。代わりに、必要になったら Claude Code 用に置いたファイルを開くよう、共通の指示に書いている
+- subagent の定義とフック。`agy` の形式に直す処理を、このリポジトリに用意していない
+
+### 置き場所
+
+| 配るもの                 | Claude Code                                     | Codex                     | `agy`                                                                |
+| ------------------------ | ----------------------------------------------- | ------------------------- | -------------------------------------------------------------------- |
+| 共通の指示               | `~/.claude/CLAUDE.md`                           | `~/.codex/AGENTS.md`      | `~/.gemini/GEMINI.md`                                                |
+| 選んだキャラクターの口調 | `~/.claude/rules/character.md`                  | `~/.codex/AGENTS.md` の中 | `~/.gemini/config/rules/` の `character.md` と `character-common.md` |
+| コードコメントなどの規則 | `~/.claude/rules/`                              | `~/.codex/AGENTS.md` の中 | —                                                                    |
+| skill                    | `~/.claude/skills/`                             | `~/.agents/skills/`       | `~/.agents/skills/`                                                  |
+| subagent の定義          | `~/.claude/agents/`                             | `~/.codex/agents/`        | —                                                                    |
+| フック                   | `~/.claude/hooks/` と `~/.claude/settings.json` | `~/.codex/hooks.json`     | —                                                                    |
+
+配るものを変えるときは、次の一覧を直す。
+
+- Codex: `ansible/roles/codex/vars/main.yml` の `codex_shared_skills`（配る skill）、`codex_shared_hooks`（配るフック）、`codex_excluded_agents`（配らない subagent）
+- `agy`: `ansible/roles/antigravity/vars/main.yml` の `antigravity_excluded_sections`（配らない節）
+
 ## Codex / ChatGPT のグローバル指示
 
 `codex` ロールは `~/.codex/AGENTS.md` にグローバル指示を配置する。
