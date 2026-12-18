@@ -149,7 +149,8 @@ def completed(args, returncode=0, stdout="", stderr=""):
 class FakeGitHub:
     """issues.run の代わりに呼ばれ、gh と git に作り物の出力を返す。知らない呼び出しは AssertionError で落とす。
 
-    GraphQL の要求は variables で見分ける（number は view、first は backlog、ほかは repo）。backlog の Issue は
+    GraphQL の要求は、query に projectItems があれば projects、無ければ variables で見分ける（number は view、first は
+    backlog、ほかは repo）。backlog の Issue は
     足した順に返す。
     """
 
@@ -807,6 +808,24 @@ class ProjectsTest(IssuesTestCase):
         result = self.view(issue(labels=["agent:doing"], comments=[claim("feat/a", 1, "s1")]))
         self.assertEqual((result["projects"], result["projects_error"]), (None, "INSUFFICIENT_SCOPES"))
         self.assertEqual((result["status"], result["claim_session"]), ("doing", "s1"))
+
+    def test_projects_timeout_keeps_issue_signals(self):
+        fake = self.gh
+
+        def slow_projects(args, stdin=None):
+            if args[:3] == ["gh", "api", "graphql"] and "projectItems" in json.loads(stdin)["query"]:
+                raise issues.GhError("gh api graphql が 60 秒で終わらなかった")
+            return fake(args, stdin)
+
+        with mock.patch.object(issues, "run", slow_projects):
+            result = self.view(issue())
+        self.assertEqual(result["projects"], None)
+        self.assertIn("60 秒", result["projects_error"])
+        self.assertEqual(result["status"], "ready")
+
+    def test_item_without_project_is_dropped(self):
+        node = {**issue(), "projectItems": [{"project": None, "status": None}, project_item(10, "Backlog")]}
+        self.assertEqual([p["number"] for p in self.view(node)["projects"]], [10])
 
     def test_other_failure_keeps_issue_signals(self):
         self.gh.fail(WORK, "projects", returncode=1, stderr="HTTP 502")

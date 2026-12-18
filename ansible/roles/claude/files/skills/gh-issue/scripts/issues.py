@@ -422,7 +422,10 @@ def read_projects(owner: str, name: str, number: int) -> tuple[list[dict] | None
     理由が INSUFFICIENT_SCOPES なら read:project が無い。空の一覧は、どの Project にも入っていないことを示す。
     """
     query = {"query": PROJECTS_QUERY, "variables": {"owner": owner, "name": name, "number": number}}
-    proc = run(["gh", "api", "graphql", "--input", "-"], json.dumps(query))
+    try:
+        proc = run(["gh", "api", "graphql", "--input", "-"], json.dumps(query))
+    except GhError as e:
+        return None, str(e)
     try:
         payload = json.loads(proc.stdout or "{}")
     except ValueError:
@@ -437,7 +440,10 @@ def read_projects(owner: str, name: str, number: int) -> tuple[list[dict] | None
     item_nodes = nodes((((payload.get("data") or {}).get("repository") or {}).get("issue") or {}).get("projectItems"))
     projects = []
     for item in item_nodes:
-        project = item.get("project") or {}
+        project = item.get("project")
+        # number の無い行は item-edit の宛先にできないので出さない。
+        if not project or project.get("number") is None:
+            continue
         projects.append(
             {
                 "number": project.get("number"),

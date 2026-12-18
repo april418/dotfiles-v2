@@ -268,8 +268,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/issues.py view <番号> --repo <OWNER/REPO> 
    従ってユーザーに伝える。ほかの書き込みも、書いた後に `view` で読み直す
 5. 書けなかったら（exit が 0 でない、読み直しても見当たらない）、書けなかった内容を会話に出し、GitHub に残って
    いないことを伝える。同じ書き込みの再試行は 1 回までにする。重ねると同じコメントが並ぶ
-6. 4. で自分の着手と確かめたら、4. の `view` の `projects` を読み、「Projects のステータス」で Status を合わせる。
-      自分で Project に足していない Issue でも読む
+6. 4. で自分の着手と確かめたら、4. の `view` の `projects` で、「Projects のステータス」のとおり Status を合わせる
 
 ## コメントに残すもの
 
@@ -300,7 +299,8 @@ Project の設定を変える。
 選択肢（`options`）で、空の一覧ならどの Project にも入っていない。`projects` が null なら読めておらず、理由は
 `projects_error` にある（`INSUFFICIENT_SCOPES` は `read:project` のスコープが無い）。Issue を立てる問いや報告に
 「Project に足さない」と書かない。読み手には「ボードに出ない」と読めるが、足さなくても入ることがある。立てた後に `view` で
-読み、入っていればその Project と Status を書く。
+読み、入っていればその Project と Status を書く。空なら、立てた時点では入っていない（自動追加なら後で入りうる）と書き、
+着手の手順 4 で読み直す。
 `gh issue view --json projectItems` は使わない。スコープが無いと exit 0 で空の一覧を返し、どの Project にも入っていない
 Issue と見分けられない（gh 2.105.0 で実測）。
 
@@ -323,10 +323,14 @@ gh project item-edit <number> --owner <owner> --url <Issue の URL> --field Stat
   Project は repo とは別に見る人がいる。着手しない Issue（計画の親など）の Status は変えない。承認を取る問いが無い
 - 選択肢の名前が表に当たらなければ変えずに、その Project の選択肢を報告に書く。名前を推して近いものを選ぶと、
   Project ごとに意味の違う列へ動かしうる
-- `projects` が null なら、Projects には触らずに進める。その Issue の着手・状況・手放し・済みを報告するたびに、Project の
-  Status を合わせられていない（ボードが古いままかもしれない）ことと `projects_error` を 1 句で書く。Issue ごとに書かないと、
-  どの Issue のボードが古いかが読み手に分からない。`INSUFFICIENT_SCOPES` のとき、ユーザーが流すコマンド
-  `gh auth refresh -s project` はセッションで一度だけ書く。認証の設定はユーザーが変える
+- Status を合わせられないとき（`projects` が null、`gh project item-edit` が失敗した、表に当たる選択肢が無くて変えなかった）は、
+  Projects にそれ以上触らずに進める。その Issue の着手・状況・手放し・済みを報告するたびに、Status を合わせられていない
+  （ボードが古いままかもしれない）ことと理由（`projects_error`、item-edit の失敗の要旨、Project の選択肢）を 1 句で書く。
+  Issue ごとに書かないと、どの Issue のボードが古いかが読み手に分からない。Status は着手の確認に入る作業の一部で、
+  グローバル指示の「作業の範囲」で 1 回だけ伝える範囲の外の問題には当たらない。`INSUFFICIENT_SCOPES` のとき、ユーザーが
+  流すコマンド `gh auth refresh -s project` はセッションで一度だけ書く。認証の設定はユーザーが変える
+- セッションの途中で読めるようになったら（ユーザーがスコープを足した、など）、合わせられていない Issue を `view` で読み直し、
+  その時点の状態に Status を合わせる
 
 ## 手放す・済ませる
 
