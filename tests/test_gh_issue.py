@@ -199,13 +199,19 @@ class FakeGitHub:
     def graphql(self, args, request):
         variables = request["variables"]
         name = f"{variables['owner']}/{variables['name']}"
-        kind = "view" if "number" in variables else "backlog" if "first" in variables else "repo"
+        if "projectItems" in request["query"]:
+            kind = "projects"
+        else:
+            kind = "view" if "number" in variables else "backlog" if "first" in variables else "repo"
         self.queries.append((kind, name, variables))
         if (name, kind) in self.failures:
             return completed(args, *self.failures[(name, kind)])
         repo = self.repos.get(name)
         if repo is None:
             return self.respond(args, None, f"Could not resolve to a Repository with the name '{name}'.")
+        if kind == "projects":
+            node = repo["issues"].get(variables["number"]) or {}
+            return self.respond(args, {"issue": {"projectItems": {"nodes": node.get("projectItems", [])}}})
         if kind == "repo":
             data = {
                 "nameWithOwner": name,
@@ -749,6 +755,64 @@ class TrackerTest(IssuesTestCase):
         self.assertEqual((result["issues"], result["tracker"]), ([], None))
         self.assertTrue(result["tracker_error"])
         self.assertEqual(self.gh.backlog_queries(TRACKER), [])
+
+
+def project_item(number, status, *, owner="o", title="board", options=("Backlog", "In progress", "Done")):
+    return {
+        "project": {
+            "number": number,
+            "title": title,
+            "owner": {"login": owner},
+            "field": {"options": [{"name": name} for name in options]},
+        },
+        "status": {"name": status} if status else None,
+    }
+
+
+class ProjectsTest(IssuesTestCase):
+    """SKILL.md の「Projects のステータス」: 足していない Issue も入っていることがあり、入っているかは view で読む。"""
+
+    def test_view_lists_projects_with_status_and_options(self):
+        node = {**issue(), "projectItems": [project_item(10, "Backlog"), project_item(3, None, owner="u")]}
+        result = self.view(node)
+        self.assertEqual(
+            result["projects"],
+            [
+                {
+                    "number": 10,
+                    "title": "board",
+                    "owner": "o",
+                    "status": "Backlog",
+                    "options": ["Backlog", "In progress", "Done"],
+                },
+                {
+                    "number": 3,
+                    "title": "board",
+                    "owner": "u",
+                    "status": None,
+                    "options": ["Backlog", "In progress", "Done"],
+                },
+            ],
+        )
+        self.assertIsNone(result["projects_error"])
+
+    def test_issue_in_no_project_gives_empty_list(self):
+        result = self.view(issue())
+        self.assertEqual((result["projects"], result["projects_error"]), ([], None))
+
+    def test_missing_scope_is_told_apart_from_no_project(self):
+        """read:project が無いと gh は exit 1 で、本文の errors に INSUFFICIENT_SCOPES を返す。"""
+        body = json.dumps({"errors": [{"type": "INSUFFICIENT_SCOPES", "message": "requires read:project"}]})
+        self.gh.fail(WORK, "projects", returncode=1, stdout=body)
+        result = self.view(issue(labels=["agent:doing"], comments=[claim("feat/a", 1, "s1")]))
+        self.assertEqual((result["projects"], result["projects_error"]), (None, "INSUFFICIENT_SCOPES"))
+        self.assertEqual((result["status"], result["claim_session"]), ("doing", "s1"))
+
+    def test_other_failure_keeps_issue_signals(self):
+        self.gh.fail(WORK, "projects", returncode=1, stderr="HTTP 502")
+        result = self.view(issue())
+        self.assertEqual((result["projects"], result["projects_error"]), (None, "HTTP 502"))
+        self.assertEqual(result["status"], "ready")
 
 
 class CommandLineTest(IssuesTestCase):

@@ -79,11 +79,11 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/issues.py backlog
 python3 ${CLAUDE_SKILL_DIR}/scripts/issues.py view <番号> --repo <OWNER/REPO>
 ```
 
-| サブコマンド  | 出すもの                                                                                                                                                                                                   |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repo`        | 作業中のリポジトリ（`work`）と書き込み先（`tracker`）の名前・visibility・既定ブランチ・無いラベル（`missing_labels`）                                                                                      |
-| `backlog`     | 開いている Issue ごとの `status`、根拠（`reasons`）、着手（`claim_*`）、優先度と難易度（`priority`・`difficulty`）。優先度の高い順に並べる。`tracker` があれば、そこの `repo:<work>` ラベルの Issue も読む |
-| `view <番号>` | `backlog` と同じ信号に、切り詰めた本文（`untrusted_body`）と、書き手の信頼（`trusted`）を付けたコメント（`untrusted_comments`）を足す                                                                      |
+| サブコマンド  | 出すもの                                                                                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `repo`        | 作業中のリポジトリ（`work`）と書き込み先（`tracker`）の名前・visibility・既定ブランチ・無いラベル（`missing_labels`）                                                                                                          |
+| `backlog`     | 開いている Issue ごとの `status`、根拠（`reasons`）、着手（`claim_*`）、優先度と難易度（`priority`・`difficulty`）。優先度の高い順に並べる。`tracker` があれば、そこの `repo:<work>` ラベルの Issue も読む                     |
+| `view <番号>` | `backlog` と同じ信号に、切り詰めた本文（`untrusted_body`）と、書き手の信頼（`trusted`）を付けたコメント（`untrusted_comments`）、入っている Project と Status（`projects`、`projects_error`。「Projects のステータス」）を足す |
 
 - `--repo OWNER/REPO` でほかのリポジトリを読む。`--repo` を付けると `tracker` は読まない
 - exit 1 は gh の失敗（未認証、通信、リポジトリが見つからない）か、作業中のリポジトリを解決できないときで、理由は
@@ -268,7 +268,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/issues.py view <番号> --repo <OWNER/REPO> 
    従ってユーザーに伝える。ほかの書き込みも、書いた後に `view` で読み直す
 5. 書けなかったら（exit が 0 でない、読み直しても見当たらない）、書けなかった内容を会話に出し、GitHub に残って
    いないことを伝える。同じ書き込みの再試行は 1 回までにする。重ねると同じコメントが並ぶ
-6. 4. で自分の着手と確かめたら、「Projects のステータス」で Status を合わせる
+6. 4. で自分の着手と確かめたら、4. の `view` の `projects` を読み、「Projects のステータス」で Status を合わせる。
+      自分で Project に足していない Issue でも読む
 
 ## コメントに残すもの
 
@@ -294,18 +295,17 @@ Issue が GitHub Projects に入っていれば、着手・手放し・済ませ
 同じ状態が見えるようにするためである。Issue を Project に足すこと、選択肢やフィールドを作ることはしない。どちらも
 Project の設定を変える。
 
-Issue が入っている Project と、その owner・number・今の Status・Status の選択肢は、GraphQL で一度に読む。
-`gh issue view --json projectItems` は使わない。`read:project` のスコープが無いと exit 0 で空の一覧を返し、どの Project にも
-入っていない Issue と見分けられない（gh 2.105.0 で実測）。GraphQL ならスコープが無いと exit 1 の `INSUFFICIENT_SCOPES` で
-断られ、title で Project を引き直さずに owner と number が決まる。
+自分で足していない Issue も、Project の自動追加や人の手で入っていることがある。入っているかは推さずに、`view` の
+`projects` で読む。`projects` は Issue が入っている Project ごとの number・title・owner・今の Status（`status`）・Status の
+選択肢（`options`）で、空の一覧ならどの Project にも入っていない。`projects` が null なら読めておらず、理由は
+`projects_error` にある（`INSUFFICIENT_SCOPES` は `read:project` のスコープが無い）。Issue を立てる問いや報告に
+「Project に足さない」と書かない。読み手には「ボードに出ない」と読めるが、足さなくても入ることがある。立てた後に `view` で
+読み、入っていればその Project と Status を書く。
+`gh issue view --json projectItems` は使わない。スコープが無いと exit 0 で空の一覧を返し、どの Project にも入っていない
+Issue と見分けられない（gh 2.105.0 で実測）。
 
 ```bash
-gh api graphql -F n=<番号> -f o=<OWNER> -f r=<REPO> -f query='
-query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){projectItems(first:20){nodes{
-  project{number title owner{... on User{login} ... on Organization{login}}
-    field(name:"Status"){... on ProjectV2SingleSelectField{options{name}}}}
-  status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}'
-gh project item-edit <number> --owner <owner.login> --url <Issue の URL> --field Status --value '<options に出た名前のまま>'
+gh project item-edit <number> --owner <owner> --url <Issue の URL> --field Status --value '<options に出た名前のまま>'
 ```
 
 | 起きたこと                                                   | 選ぶ選択肢（大文字と小文字は区別せずに当て、`--value` には options の表記のまま渡す） |
@@ -323,8 +323,10 @@ gh project item-edit <number> --owner <owner.login> --url <Issue の URL> --fiel
   Project は repo とは別に見る人がいる。着手しない Issue（計画の親など）の Status は変えない。承認を取る問いが無い
 - 選択肢の名前が表に当たらなければ変えずに、その Project の選択肢を報告に書く。名前を推して近いものを選ぶと、
   Project ごとに意味の違う列へ動かしうる
-- GraphQL が `INSUFFICIENT_SCOPES` で断られたら、Projects には触らずに進め、Projects を確かめていないことと、ユーザーが
-  流すコマンド `gh auth refresh -s project` を最終応答に一度だけ書く。認証の設定はユーザーが変える
+- `projects` が null なら、Projects には触らずに進める。その Issue の着手・状況・手放し・済みを報告するたびに、Project の
+  Status を合わせられていない（ボードが古いままかもしれない）ことと `projects_error` を 1 句で書く。Issue ごとに書かないと、
+  どの Issue のボードが古いかが読み手に分からない。`INSUFFICIENT_SCOPES` のとき、ユーザーが流すコマンド
+  `gh auth refresh -s project` はセッションで一度だけ書く。認証の設定はユーザーが変える
 
 ## 手放す・済ませる
 
