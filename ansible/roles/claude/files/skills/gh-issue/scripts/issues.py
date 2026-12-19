@@ -91,6 +91,27 @@ query($owner: String!, $name: String!, $number: Int!, $comments: Int!) {
 }
 """.replace("ISSUE_FIELDS", ISSUE_FIELDS).replace("COMMENT_FIELDS", COMMENT_FIELDS)
 
+# VIEW_QUERY に混ぜると、read:project が無いときに Issue の信号まで読めなくなるので分ける。
+PROJECTS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      projectItems(first: 20) {
+        nodes {
+          project {
+            number
+            title
+            owner { ... on User { login } ... on Organization { login } }
+            field(name: "Status") { ... on ProjectV2SingleSelectField { options { name } } }
+          }
+          status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+        }
+      }
+    }
+  }
+}
+"""
+
 
 class GhError(Exception):
     pass
@@ -395,6 +416,46 @@ def cmd_backlog(args: argparse.Namespace) -> dict:
     }
 
 
+def read_projects(owner: str, name: str, number: int) -> tuple[list[dict] | None, str | None]:
+    """Issue が入っている Project と Status を返す。読めなければ (None, 理由) を返し、view 全体は落とさない。
+
+    理由が INSUFFICIENT_SCOPES なら read:project が無い。空の一覧は、どの Project にも入っていないことを示す。
+    """
+    query = {"query": PROJECTS_QUERY, "variables": {"owner": owner, "name": name, "number": number}}
+    try:
+        proc = run(["gh", "api", "graphql", "--input", "-"], json.dumps(query))
+    except GhError as e:
+        return None, str(e)
+    try:
+        payload = json.loads(proc.stdout or "{}")
+    except ValueError:
+        payload = {}
+    # スコープが無いと gh は exit 1 で、本文に type 付きの errors を返す。
+    errors = payload.get("errors") or []
+    if any(e.get("type") == "INSUFFICIENT_SCOPES" for e in errors):
+        return None, "INSUFFICIENT_SCOPES"
+    if proc.returncode != 0 or errors:
+        detail = "; ".join(e.get("message", "") for e in errors) or proc.stderr.strip() or f"exit {proc.returncode}"
+        return None, detail
+    item_nodes = nodes((((payload.get("data") or {}).get("repository") or {}).get("issue") or {}).get("projectItems"))
+    projects = []
+    for item in item_nodes:
+        project = item.get("project")
+        # number の無い行は item-edit の宛先にできないので出さない。
+        if not project or project.get("number") is None:
+            continue
+        projects.append(
+            {
+                "number": project.get("number"),
+                "title": project.get("title"),
+                "owner": (project.get("owner") or {}).get("login"),
+                "status": (item.get("status") or {}).get("name"),
+                "options": [o.get("name") for o in ((project.get("field") or {}).get("options") or [])],
+            }
+        )
+    return projects, None
+
+
 def cmd_view(args: argparse.Namespace) -> dict:
     repo = args.repo or work_repo_name()
     owner, name = split_repo(repo)
@@ -405,6 +466,7 @@ def cmd_view(args: argparse.Namespace) -> dict:
     result = signals(node, repo)
     result["state"] = node.get("state")
     result["state_reason"] = node.get("stateReason")
+    result["projects"], result["projects_error"] = read_projects(owner, name, args.number)
     # 本文とコメントは誰でも書けるので、キーの名前で指示ではないことを示す。
     body, truncated = clip(node.get("body"), BODY_LIMIT)
     result["untrusted_body"] = body
