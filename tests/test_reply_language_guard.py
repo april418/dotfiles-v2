@@ -121,6 +121,10 @@ class SharedWordsTest(unittest.TestCase):
             "40 万トークンの帯がほぼ消えた。",
             "テストでは偽の送信APIに向けて送る。",
             "偽のクライアントを渡して呼び出しを数える。",
+            "名前を推して近いものを選ぶ。",
+            "入っているかは推さずに読む。",
+            "型を推さない。",
+            "名前から推せば足りる。",
         ):
             with self.subTest(text=text):
                 self.assertTrue(self.terms(text))
@@ -140,6 +144,11 @@ class SharedWordsTest(unittest.TestCase):
             "式が偽のときは 0 を返す。",
             "真偽の値を返す。",
             "虚偽の申告。",
+            "推し量ったマスターの意図。",
+            "移行を推し進める。",
+            "結果は推して知るべしである。",
+            "推測して近いものを選ぶ。",
+            "推奨の設定を使う。",
             "テストでは `FakeWidgetClient` を渡す。",
         ):
             with self.subTest(text=text):
