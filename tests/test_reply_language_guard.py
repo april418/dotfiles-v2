@@ -119,6 +119,8 @@ class SharedWordsTest(unittest.TestCase):
             "文脈窓は 1M ある。",
             "費用は `bands` の帯ごとの 1 件の費用とあわせて読む。",
             "40 万トークンの帯がほぼ消えた。",
+            "テストでは偽の送信APIに向けて送る。",
+            "偽のクライアントを渡して呼び出しを数える。",
         ):
             with self.subTest(text=text):
                 self.assertTrue(self.terms(text))
@@ -134,6 +136,11 @@ class SharedWordsTest(unittest.TestCase):
             "価格帯の広い商品。",
             "白い帯ごと上に乗っている。",
             "帯域を広げる。",
+            "条件が偽の場合は抜ける。",
+            "式が偽のときは 0 を返す。",
+            "真偽の値を返す。",
+            "虚偽の申告。",
+            "テストでは `FakeWidgetClient` を渡す。",
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.terms(text), [])
