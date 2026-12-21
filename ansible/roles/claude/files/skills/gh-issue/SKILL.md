@@ -321,7 +321,7 @@ gh project item-edit <number> --owner <owner.login> --url <Issue の URL> --fiel
 - 承認は、着手の確認（「書き込みと承認」の表）に含む。確認に文面が無いとき（ユーザーの言葉や引数で得たとき）は、
   最初の書き込みの前のメッセージで、どの Project の Status を変えるかを知らせる（非対話なら最終応答に書く）。
   Project は repo とは別に見る人がいる。着手しない Issue（計画の親など）の Status は変えない。承認を取る問いが無い
-- 選択肢の名前が表に当たらなければ変えずに、その Project の選択肢を報告に書く。名前を推して近いものを選ぶと、
+- 選択肢の名前が表に当たらなければ変えずに、その Project の選択肢を報告に書く。名前から推測して近いものを選ぶと、
   Project ごとに意味の違う列へ動かしうる
 - GraphQL が `INSUFFICIENT_SCOPES` で断られたら、Projects には触らずに進め、Projects を確かめていないことと、ユーザーが
   流すコマンド `gh auth refresh -s project` を最終応答に一度だけ書く。認証の設定はユーザーが変える
