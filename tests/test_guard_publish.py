@@ -468,6 +468,7 @@ class PublishTest(GuardTest):
             "gh api graphql -F owner=acme -F query=@m.graphql",
             # 同じコマンドで書き換えるファイルは、フックの時点の中身で決めない。
             'echo "mutation { x }" > q.graphql; gh api graphql -F owner=acme -f query="$(cat q.graphql)"',
+            'F=q.graphql; echo "mutation { x }" > "$F"; gh api graphql -F owner=acme -F query=@"$F"',
             'gh api graphql -F owner=acme -f query="$(cat gone.graphql)"',
             "gh api graphql -F owner=acme -F query=@-",
             'gh api graphql -F owner=acme -f query="$(cat q$N.graphql)"',

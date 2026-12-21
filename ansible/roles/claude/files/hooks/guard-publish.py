@@ -341,7 +341,9 @@ def query_text(value, given, sources, where):
     given は目印に置き換える前のコマンド、sources は inlined が返す目印の中身である。
     """
     if value.startswith("@"):
-        return query_file(value[1:], given, where)
+        # 変数で書いたパスは同じコマンドの代入から解決されていて、変数で書き換える所にはファイル名が出ない。
+        literal = re.search(rf"@[\"']?{re.escape(value[1:])}[\"']?(?![^\s;&|)])", without_bodies(given))
+        return query_file(value[1:], given, where) if literal else None
     found = []
     for k, piece in enumerate(SOURCE.split(value)):
         kind, source = ("text", piece) if k % 2 == 0 else sources[int(piece)]
