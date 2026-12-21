@@ -360,5 +360,11 @@
         ]
       }
     ]
+  },
+  "autoMode": {
+    "allow": [
+      "$defaults",
+      "PR Auto-fix Switch: Calling `mcp__ccd_pr__set_monitor` with `auto_fix` (and `address_comments`, which the app requires to equal `auto_fix`) for a pull request in an april418-owned repository, when the user's own message in this session asks to turn Auto-fix on or off for that pull request, is not Account & Standing-Rule Changes or Self-Modification: the user named the setting, and the app limits it to PRs the user's GitHub account opened. This exception does not cover `auto_merge` or `auto_archive_on_close`, nor a call the user did not ask for."
+    ]
   }
 }
