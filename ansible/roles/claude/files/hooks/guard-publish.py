@@ -335,6 +335,36 @@ def queries(call):
     return [v.partition("=")[2] for _, v in call["options"] if v.startswith("query=")]
 
 
+def query_text(value, given, sources, where):
+    """query= の値の文面。$(cat …)・$(< …)・@ファイルは中身に置き換える。動かす前に決まらなければ None。
+
+    given は目印に置き換える前のコマンド、sources は inlined が返す目印の中身である。
+    """
+    if value.startswith("@"):
+        return query_file(value[1:], given, where)
+    found = []
+    for k, piece in enumerate(SOURCE.split(value)):
+        kind, source = ("text", piece) if k % 2 == 0 else sources[int(piece)]
+        found.append(source if kind == "text" else query_file(source, given, where))
+    if None in found or any("\0" in f for f in found):
+        return None
+    return "".join(found)
+
+
+def query_file(path, given, where):
+    """query を読むファイルの中身。同じコマンドが書き換えうるものと、読めないものは None。"""
+    if not path or path == "-" or re.search(r"[\0$`*?]", path):
+        return None
+    # リダイレクト・tee・cp などで同じコマンドが書くファイルは、フックの時点の中身と違いうる。読む所のほかに名前があれば読まない。
+    if without_bodies(given).count(os.path.basename(path)) > 1:
+        return None
+    full = os.path.join(where, os.path.expanduser(path))
+    if not os.path.isfile(full) or os.path.getsize(full) > MAX_FILE:
+        return None
+    with open(full, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
 def mutation_targets(ss, call):
     """mutation が書き換えるもののリポジトリ。対象は ID で決まるので、GitHub に聞く。"""
     given = " ".join(v for _, v in call["options"])
@@ -345,8 +375,11 @@ def mutation_targets(ss, call):
     return [((n or {}).get("repository") or n or {}).get("nameWithOwner", "").lower() for n in nodes]
 
 
-def gh_targets(ss, args, cwd, settled):
-    """書き込む先の owner/repo の並び。gist・新しいリポジトリ・決まらないものは空文字列で、書き込みでなければ空の並び。"""
+def gh_targets(ss, args, cwd, settled, given="", sources=()):
+    """書き込む先の owner/repo の並び。gist・新しいリポジトリ・決まらないものは空文字列で、書き込みでなければ空の並び。
+
+    given と sources は query_text に渡す。
+    """
     call = ss.gh_call(args, cwd)
     group, sub, words = call["group"], call["sub"], call["words"]
     path = words[0].lstrip("/") if group == "api" else ""
@@ -355,9 +388,10 @@ def gh_targets(ss, args, cwd, settled):
     if "--help" in args or ("-h" in args and group != "repo"):
         return []
     if path == "graphql":
-        query = " ".join(queries(call))
+        found = [query_text(q, given, sources, cwd) for q in queries(call)]
+        query = " ".join(f for f in found if f)
         # 中身の決まらない query は、書き込みかが決まらないので書き込みとみなす。
-        unread = not query or ss.UNKNOWN in query or query.startswith("@") or "--input" in text
+        unread = not query.strip() or None in found or "--input" in text
         return mutation_targets(ss, call) if unread or re.search(r"\bmutation\b", query) else []
     if group == "api":
         if sub == "GET":
@@ -409,7 +443,9 @@ def opens_repo(call, args):
     return bool(edits or OPENS.search(" ".join(args)))
 
 
-def find_writes(ss, command, cwd):
+def find_writes(ss, given, cwd):
+    """given は目印に置き換える前のコマンド。"""
+    command, sources = inlined(given)
     settled = is_settled(ss, command, cwd)
     found = []
     for words, where in commands(ss, command, cwd):
@@ -425,7 +461,7 @@ def find_writes(ss, command, cwd):
         if curl and any(CURL_WRITES.match(w) for w in words):
             found.append(Write("curl", [], words[1:], where, [""], settled))
     for args, where in ss.gh_commands(command, cwd):
-        found.append(Write("gh", [], args, where, gh_targets(ss, args, where, settled), settled))
+        found.append(Write("gh", [], args, where, gh_targets(ss, args, where, settled, given, sources), settled))
     return [w for w in found if w.targets]
 
 
@@ -779,7 +815,7 @@ def check(ss, payload, command):
     given, command = command, inlined(command)[0]
     seen, writes, pushes = {}, None, None
     try:
-        writes = find_writes(ss, command, cwd)
+        writes = find_writes(ss, given, cwd)
         seen = visibility(t for w in writes for t in w.targets if t)
     except Exception:  # noqa: BLE001
         # 読めない push と gh は書き込みとみなし、聞けなかった書き込み先は公開とみなす。
