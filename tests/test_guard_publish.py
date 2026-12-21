@@ -453,6 +453,29 @@ class PublishTest(GuardTest):
         )
         self.assert_asked("gh pr merge 1 --body acme", "gh issue close 1 -c acme", "gh issue close 1 --comment=acme")
 
+    def test_graphql_query_read_from_a_file_is_judged_by_its_content(self):
+        self.publish()
+        self.write("q.graphql", 'query($owner: String!) { repository(owner: $owner, name: "app") { id } }\n')
+        self.write("m.graphql", "mutation { x }\n")
+        self.assert_passed(
+            'gh api graphql -F owner=acme -f query="$(cat q.graphql)"',
+            'gh api graphql -F owner=acme -f query="$(< q.graphql)"',
+            "gh api graphql -F owner=acme -F query=@q.graphql",
+            'gh api graphql -f query="$(cat <<\'EOF\'\nquery { repository(owner: "acme", name: "app") { id } }\nEOF\n)"',
+        )
+        self.assert_asked(
+            'gh api graphql -F owner=acme -f query="$(cat m.graphql)"',
+            "gh api graphql -F owner=acme -F query=@m.graphql",
+            # 同じコマンドで書き換えるファイルは、フックの時点の中身で決めない。
+            'echo "mutation { x }" > q.graphql; gh api graphql -F owner=acme -f query="$(cat q.graphql)"',
+            'F=q.graphql; echo "mutation { x }" > "$F"; gh api graphql -F owner=acme -F query=@"$F"',
+            'gh api graphql -F owner=acme -f query="$(cat gone.graphql)"',
+            "gh api graphql -F owner=acme -F query=@-",
+            'gh api graphql -F owner=acme -f query="$(cat q$N.graphql)"',
+            'gh api graphql -F owner=acme -f query="$(cat <<EOF\n$Q\nEOF\n)"',
+            says="公開されうる場所",
+        )
+
     def test_every_remote_is_a_possible_target(self):
         self.git("remote", "add", "origin", "https://github.com/acme/app.git")
         self.git("remote", "add", "upstream", "https://github.com/octocat/tool.git")
