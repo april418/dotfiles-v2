@@ -174,9 +174,23 @@ def http_get(url, token=None):
         raise FetchError(f"cannot connect to {url} ({e})")
 
 
+_github_token = []
+
+
 def github_token():
-    # 無くてよい（認証なしでも 1 時間に 60 回まで呼べる）。
-    return os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    """GITHUB_TOKEN、GH_TOKEN、gh のログインの順に探したトークン。どれも無ければ None（認証なしで呼ぶ）。"""
+    if not _github_token:
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        # 認証なしは 1 時間に 60 回までで、aws-cli はタグごとにコミットを引くので固定バージョンの確かめで使い切る。
+        gh = None if token else find_tool("gh")
+        if gh:
+            try:
+                token = run([gh, "auth", "token", "--hostname", "github.com"], 10)[0].strip() or None
+            except FetchError:
+                # ログインしていなければ 0 以外で終わる。認証なしで続ける。
+                token = None
+        _github_token.append(token)
+    return _github_token[0]
 
 
 def read_json(path):
