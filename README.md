@@ -666,8 +666,7 @@ Claude Code・Codex・Antigravity CLI が、モデルの利用とは別に提供
 
 次のものはこの設定では止まらない。
 
-- Claude Code の使用状況の計測。`DISABLE_TELEMETRY` で切れるが、機能フラグの取得も止まり、`advisorModel` で選んだ advisor や
-  `/ship` などが[使えなくなる](https://code.claude.com/docs/en/env-vars#features-that-need-feature-flag-fetching)ので設定していない
+- Claude Code の使用状況の計測。`DISABLE_TELEMETRY` で切れるが、機能フラグの取得も止まり、`/ship` などが[使えなくなる](https://code.claude.com/docs/en/env-vars#features-that-need-feature-flag-fetching)ので設定していない
 - Claude Code の WebFetch が取得の前にホスト名を `api.anthropic.com` へ送る確認。危険なサイトを避けるための検査なので残している
 - Antigravity の Enable Telemetry。オンだと会話の記録が、Antigravity とそのモデルの評価・開発・改善に使われる。アカウントに保存され、
   `settings.json` に書いても読まれないので、`agy` の `/config` でオフにする
