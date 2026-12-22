@@ -1,0 +1,31 @@
+---
+# diagram skill が図を描くのに使う。
+- name: Ensure local bin directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_facts['env'].HOME }}/.local/bin"
+    state: directory
+    mode: "0755"
+
+- name: Read installed D2 version
+  ansible.builtin.command:
+    cmd: "{{ ansible_facts['env'].HOME }}/.local/bin/d2 --version"
+  register: d2_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install D2
+  when: d2_installed.stdout | default('') | trim != d2_version and ansible_facts['os_family'] != 'Windows'
+  block:
+    - name: Download D2 archive
+      ansible.builtin.get_url:
+        url: "{{ d2_release_url }}/{{ d2_archive }}"
+        dest: "/tmp/{{ d2_archive }}"
+        checksum: "sha256:{{ d2_release_url }}/SHA256SUMS"
+        mode: "0644"
+
+    # アーカイブの中身は d2-<バージョン>/ の下にあり、使うのは bin/d2 の 1 ファイルだけである。
+    - name: Extract D2 into local bin
+      ansible.builtin.command:
+        cmd: "tar -xzf /tmp/{{ d2_archive }} -C {{ (ansible_facts['env'].HOME + '/.local/bin') | quote }} --strip-components 2 d2-{{ d2_version }}/bin/d2"
+      changed_when: true

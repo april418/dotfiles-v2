@@ -1016,6 +1016,7 @@ INSTALLED_VERSIONS = {
     "awscli_version": awscli_version,
     "claude_yomiyasu_version": lambda: claude_plugin_version("yomiyasu@yomiyasu"),
     "codex_version": lambda: npm_package_version("codex", "@openai/codex"),
+    "d2_version": lambda: command_version("d2", r"(\S+)"),
     "go_version": go_version,
     "prettier_version": lambda: npm_package_version("prettier", "prettier"),
     "ruff_version": lambda: command_version("ruff", r"ruff (\S+)"),

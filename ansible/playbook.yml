@@ -106,6 +106,7 @@
     - bash
     - claude
     - codex
+    - d2
     - dotfiles
     - fonts
     - git
