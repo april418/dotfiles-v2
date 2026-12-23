@@ -123,6 +123,14 @@ DECLINE = re.compile(
 DECLINED_ROW = re.compile(
     r"[はを:：\s]*(?:まだ|今は)?\s*(?:(?:マージ|着手|クローズ)(?:は|を)?)?\s*(?:しない|待つ|見送る?|やめる|保留(?:にする)?|あとで|後で|残す|断る)[。\s]*"
 )
+# 次に進められるものを尋ねる言い方。返事待ちの話なので、答えの後に問いを続けてよい。
+NEXT_WORK = re.compile(
+    r"(?:[他外]|ほか)に(?:も|は)?[^。？?\n]*(?:やる|やれ|でき)|(?:マージ|着手)できる(?:もの|やつ|の)"
+)
+# ユーザーが質問か相談をしているときの言い方。
+QUESTIONING = re.compile(
+    r"[？?]\s*$|(?:です|ます|ません|でしょう)か[。\s]*$|(?:かな|だっけ)[。\s]*$|教えて|" + WHY.pattern
+)
 # バックログを回すよう言う言い方。
 BACKLOG = re.compile(
     r"(?:バックログ|(?:開いている|残りの|[ほ他]か?の)\s*(?:Issue|課題)|Issue\s*を.*(?:全部|すべて|順)).*"
@@ -133,7 +141,9 @@ PAUSE = re.compile(
     r"(?:今日は|いったん|一旦)?ここまで(?:で|に|。|$)|(?:作業を?|全部|いったん|一旦|^\s*)(?:止め|ストップ|中断)"
 )
 # 「聞いて」は、返事待ちの問いを出すよう促す言い方。「もう聞いてくれなくていい」「聞いてよく分かった」は除く。
-GO_AHEAD = re.compile(r"着手|取りかか|進め|続け|再開|聞いて(?:くだ|くれ(?!なく)|ほしい|[よね](?!く)|[\s。！!]|$)")
+GO_AHEAD = re.compile(
+    r"着手|取りかか|進め|続け|再開|(?:聞|(?<![ぁ-ん一-龥])き)いて(?:くだ|くれ(?!なく)|ほしい|[よね](?!く)|[\s。！!]|$)"
+)
 ORDER = re.compile("着手|取りかか|進め|PR ?まで|直して|やって")
 # ユーザーが始めた作業の残りを尋ねるときの言い方。
 LEFTOVERS = re.compile(
@@ -720,6 +730,8 @@ def new_scope():
         # 直前の発言が名指ししたものと、その発言が促したこと（go は再開、left は残りの話）
         "latest": [],
         "resume": "",
+        # 直前の発言が、残りの話のほかの質問か相談か
+        "question": False,
         # 作業を止めて終えるよう言われたままか
         "paused": False,
         # 作業の途中に届いた、残りを尋ねる発言の位置
@@ -797,6 +809,13 @@ def own_words(text):
 
 def asks_leftovers(text):
     return bool(LEFTOVERS.search(own_words(text)))
+
+
+def asks_question(text):
+    """質問か相談か。「直してくれる？」のような頼みと、残りか次に進められるものを尋ねるものは除く。"""
+    if LEFTOVERS.search(text) or NEXT_WORK.search(text):
+        return False
+    return any(QUESTIONING.search(s) and ("教えて" in s or not ASKED_TO.search(s)) for s in sentences(text))
 
 
 def add_refs(scope, key, refs):
@@ -914,6 +933,7 @@ def hear(scope, text, cwd):
     scope["turn"] += 1
     scope["latest"] = [*granted, *asked]
     scope["resume"] = "left" if LEFTOVERS.search(text) else "go" if GO_AHEAD.search(text) else ""
+    scope["question"] = asks_question(text)
     scope["progress"] += bool(GO_AHEAD.search(text))
 
 
@@ -992,6 +1012,7 @@ def hear_answers(scope, result, cwd):
     scope["turn"] += 1
     scope["latest"] = latest
     scope["resume"] = ""
+    scope["question"] = False
 
 
 def questions(tool, given):
@@ -1154,6 +1175,12 @@ def main_transcript(path):
 def owned(scope):
     """自分で作ったか、着手したもの。"""
     return [*scope["prs"], *scope["issues"], *scope["claimed"]]
+
+
+def requested(scope, ref):
+    """始めた作業か、ユーザーに頼まれたものか。自分で立てただけの Issue は入らない。"""
+    held = [r for r, on in scope["claimed"].items() if on]
+    return known(ref, [*scope["prs"], *held, *scope["named"], *scope["picked"]])
 
 
 def guessed(scope, ref, closing):

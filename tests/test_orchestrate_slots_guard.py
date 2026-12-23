@@ -648,7 +648,6 @@ class SlotsGuardTest(HookTest):
             ("問いがある", waiting + "マージしますか？（マージする／まだしない）"),
             ("句点の問いがある", waiting + "マージしていいですか。"),
             ("答え方を書いてある", waiting + "「マージする」か「まだしない」で答えてください。"),
-            ("聞ける問いが残っていない", "返事待ちが 3 件あります。「続けて」と書けば聞き直します。"),
             ("ユーザーの返事ではない", "#7 は確認役の結果待ちで、レビュー役の確認待ちと CI 待ちもあります。"),
         )
         for name, reply in cases:
@@ -677,19 +676,68 @@ class SlotsGuardTest(HookTest):
         self.assertNotIn("出せる作業が無いとき", context)
         self.assertIn("このターンで書いた問いも", context)
 
+    def test_question_passed_over_is_still_asked(self):
+        """別の話をしていて流れた問いを、回数で聞けなくしない。"""
+        self.add(*WORK, *created("acme/b#2"), user("acme/app#12 を直して"))
+        self.github({"acme/b#2": "OPEN"})
+        self.stop()
+        for reply in (
+            "acme/b#2 をマージしていいですか？",
+            "acme/app#7 に着手していいですか？",
+            "acme/app#12 を閉じていいですか？",
+        ):
+            for text in ("説明を直して", "ログの形も変えて", "ありがとう", "テストも足して"):
+                with self.subTest(reply=reply, text=text):
+                    self.add(user(text))
+                    self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_waiting_is_not_asked_while_the_user_is_asking(self):
+        """ユーザーの質問に答えたターンでは、返事待ちの問いを足させない。"""
+        self.add(*WORK)
+        self.github({task: working("確認待ち") for task in TASKS})
+        reply = "その設定は既定で有効です。#7 はマージの承認待ちです。"
+        for text in (
+            "この設定って何？",
+            "なんでそうしたの",
+            "545ってなんだっけ",
+            "そういう判定は微妙かな",
+            "使い方を教えて",
+        ):
+            with self.subTest(text=text):
+                self.add(user(text))
+                self.assertEqual(self.stop(agents("a"), last_assistant_message=reply), {})
+                # 後から subagent の報告で始まるターンは、もう話の途中ではない。
+                self.assertIn("出せる作業が無いとき", self.context(self.stop(last_assistant_message=reply)))
+        for text in (
+            "説明を直してくれる？",
+            "残りは何がある？",
+            "他にできることは？",
+            "マージできるものはある？",
+            "きいて",
+        ):
+            with self.subTest(text=text):
+                self.add(user(text))
+                self.assertIn("出せる作業が無いとき", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_idle_check_does_not_add_a_question_while_the_user_is_asking(self):
+        self.add(*WORK, user("この設定って何？"))
+        context = self.context(self.stop(last_assistant_message="既定で有効です。"))
+        self.assertIn("空きを埋める", context)
+        self.assertNotIn("出せる作業が無いとき", context)
+
     def test_rewritten_reply_is_counted_once(self):
         """差し込んだ文に応じて同じ問いを書き直しても、2 回聞いたことにはしない。"""
-        self.add(*WORK, *created("acme/b#2"))
-        self.github({"acme/b#2": "OPEN"})
-        reply = "acme/b#2 をマージしていいですか？"
+        self.add(*WORK, *opened("acme/app#12"))
+        self.stop()
+        reply = "acme/app#12 に着手していいですか？"
         for _ in range(2):
             self.add(user("説明を直して"))
             self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
             self.stop(stop_hook_active=True, last_assistant_message=reply)
         self.add(user("説明を直して"))
         context = self.context(self.stop(last_assistant_message=reply))
-        self.assertIn("並べている: acme/b#2", context)
-        self.assertIn("回聞いていない問いに替える", context)
+        self.assertIn("並べている: acme/app#12", context)
+        self.assertIn("まだ聞いていない問いに替える", context)
 
     def test_noted_wait_does_not_block_the_question(self):
         """待っていると書いただけの回数で、まだ聞いていない問いまで止めない。"""
@@ -708,18 +756,6 @@ class SlotsGuardTest(HookTest):
         self.assertNotIn("並べている", context)
         self.assertEqual(self.stop(last_assistant_message="acme/b#2 をマージしていいですか？"), {})
 
-    def test_noted_wait_beside_another_question_is_not_counted_as_asked(self):
-        self.add(*WORK, *created("acme/b#2"))
-        self.github({"acme/b#2": "OPEN"})
-        self.stop()
-        for _ in range(2):
-            self.add(user("説明を直して"))
-            self.stop(last_assistant_message="acme/b#2 はマージの承認待ちです。acme/app#7 に着手していいですか？")
-        self.add(user("説明を直して"))
-        self.assertNotIn(
-            "並べている", self.context(self.stop(last_assistant_message="acme/b#2 をマージしていいですか？"))
-        )
-
     def test_question_written_while_the_user_is_away_stays_in_the_last_reply(self):
         """離席中に報告ごとに書いた問いは止めるが、走り終えた最後の応答からは外させない。"""
         self.add(*WORK, *created("acme/b#2"))
@@ -732,10 +768,9 @@ class SlotsGuardTest(HookTest):
         self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
 
     def test_telling_not_to_ask_does_not_reset_the_count(self):
-        self.add(*WORK, *created("acme/b#2"))
-        self.github({"acme/b#2": "OPEN"})
+        self.add(*WORK, *opened("acme/app#12"))
         self.stop()
-        reply = "acme/b#2 をマージしていいですか？"
+        reply = "acme/app#12 に着手していいですか？"
         for text in ("説明を直して", "ありがとう"):
             self.add(user(text))
             self.stop(last_assistant_message=reply)
