@@ -85,5 +85,6 @@
   見出しを変えたら `grep -rn "<旧い見出し>" ansible/roles/claude/files ansible/roles/antigravity` で参照を直す
 
 書き換えたら、前後で `/doctor prompt-audit` を流して指摘を比べるよう、ユーザーに
-提案する。白紙のエージェントで実測する empirical-prompt-tuning は API を使うので、
+提案する。`/doctor` はデスクトップアプリでは開けないので、ターミナルで `claude` を起動して
+流すよう添える。白紙のエージェントで実測する empirical-prompt-tuning は API を使うので、
 流すかはユーザーに聞く。
