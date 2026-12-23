@@ -384,9 +384,10 @@ class ScopeGuardTest(HookTest):
         self.add(user(CALL), *answered(question, "別の作業を進める", "待つ", "別の作業を進める"))
         self.assert_stopped(self.bash("gh pr merge 24 --repo acme/other"), FOREIGN)
 
-    def test_unanswered_question_is_not_repeated(self):
-        question = (f"{OWN} をマージしていいですか？", "30 をマージ", "まだ待つ")
-        self.add(*WORK)
+    def test_unanswered_question_about_unrequested_work_is_not_repeated(self):
+        """自分で立てただけの Issue の着手を、返事が無いまま聞き続けない。"""
+        question = ("acme/app#12 に着手していいですか？", "12 に着手", "まだ待つ")
+        self.add(*WORK, *opened("acme/app#12"))
         for _ in range(2):
             self.add(user("説明を直して"))
             self.assert_passed(self.ask(*question))
@@ -397,8 +398,24 @@ class ScopeGuardTest(HookTest):
         self.assert_passed(self.ask("説明をもう 1 か所直しますか？"))
         self.add(user("残りは何がある？"))
         self.assert_passed(self.ask(*question))
-        self.add(user("30 の中身は？"))
+        self.add(user("12 の中身は？"))
         self.assert_passed(self.ask(*question))
+
+    def test_unanswered_question_about_own_work_may_be_asked_again(self):
+        """別の話をしていて流れた問いを、回数で聞けなくしない。"""
+        self.add(*WORK)
+        for text in ("説明を直して", "ログの形も変えて", "ありがとう", "テストも足して"):
+            self.add(user(text))
+            for question in (f"{OWN} をマージしていいですか？", f"{TASK} を閉じていいですか？"):
+                with self.subTest(text=text, question=question):
+                    self.assert_passed(self.ask(question, "進める", "まだ待つ"))
+
+    def test_unanswered_question_of_the_backlog_may_be_asked_again(self):
+        self.add(user(CALL.replace("作業を続けて", "")))
+        for text in ("説明を直して", "ログの形も変えて", "ありがとう", "テストも足して"):
+            with self.subTest(text=text):
+                self.add(user(text))
+                self.assert_passed(self.ask("acme/app#20 に着手していいですか？", "20 に着手", "まだ待つ"))
 
     def test_declined_question_is_not_repeated(self):
         question = f"{OWN} をマージしていいですか？"

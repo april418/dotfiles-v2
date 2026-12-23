@@ -6,7 +6,8 @@
   ブランチ名で書いていて番号が決まらないものも、番号で書き直させる
 - ユーザーが止めたもののマージとクローズ: 自分で作ったものでも止める
 - 問い（AskUserQuestion と wrap_up）: 担当の外のものの着手・マージ・クローズを勧める。wrap_up では、断られた問いと、
-  2 つの発言をまたいで聞いても答えの無かった問いを、もう一度聞くのも止める。AskUserQuestion は答えが返るまで
+  頼まれていない作業について 2 つの発言をまたいで聞いても答えの無かった問いを、もう一度聞くのも止める。始めた作業と
+  頼まれた作業の問いは、別の話で流れただけのことがあるので、回数では止めない。AskUserQuestion は答えが返るまで
   待つので、繰り返しにならない
 - 広い検索: org やユーザーの全体の PR と Issue を検索する前に、担当の一覧を 1 回渡す。一覧を見てから同じ検索を打ち直せば通る
 
@@ -58,7 +59,7 @@ OUTSIDE_ASK = (
     "バックログを進めるよう言った後である。"
 )
 REPEATED = (
-    "止めた: {refs} の{verb}は、前に断られたか、繰り返し聞いて答えが無い。聞き直さずに、問いから外す。"
+    "止めた: {refs} の{verb}は、前に断られたか、頼まれていない作業で、繰り返し聞いて答えが無い。聞き直さずに、問いから外す。"
     "ユーザーが対象を挙げるか、残りや状況を聞くか、再開を促したときにだけ、もう一度挙げる。"
 )
 WIDE_SEARCH = (
@@ -138,7 +139,8 @@ def check_asks(tool, given, scope, session_id, cwd):
             continue
         declined = all(key in scope["declined"] for key in keys)
         earlier = [{t for t in state["asked"].get(key, []) if t < turn} for key in keys]
-        if declined or all(len(turns) >= 2 for turns in earlier):
+        repeated = all(len(turns) >= 2 for turns in earlier)
+        if declined or (repeated and not any(ss.requested(scope, r, verb) for r in refs)):
             return REPEATED.format(refs="、".join(refs), verb=verb)
     for verb, refs in found:
         for r in refs:
