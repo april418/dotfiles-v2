@@ -32,6 +32,7 @@ codex_shared_skills:
   - git-recovery
   - git-workflow
   - package-manager
+  - regression-safe-migration
   - review-tone
   - slide-writing
   - subagent-brief
