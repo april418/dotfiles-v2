@@ -1,7 +1,7 @@
 """始めた作業の残りを点検させ、担当の外の作業と、返事の無い勧めの繰り返しを取り下げさせる。
 
 差し込む文は additionalContext で渡す。担当（自分で作った PR と Issue、着手の目印を付けた Issue、ユーザーが名指しした
-もの）は session_scope.py が会話記録から拾う。見るものは 5 つある。
+もの）は session_scope.py が会話記録から拾う。見るものは 6 つある。
 
 - 空いた枠（Stop）: /orchestrate を呼んだセッションで、走っている subagent が MIN_RUNNING 本を下回り、担当の Issue に、
   返事や依存を待たずに動かせるものが走っている数より多く残っていれば、それを名指しして「空きを埋める」を確かめさせる。
@@ -9,6 +9,8 @@
   同じ状態では 1 回しか差し込まない。状態が変わったとみなすのは、走っている subagent の顔ぶれが変わったときと、
   出せる作業が増えうることが起きたとき（マージかクローズを流した、AskUserQuestion で聞いた、着手の目印を付けた、
   ユーザーが着手や続行を促した、/orchestrate が呼び直された）である
+- 問いの無い返事待ち（Stop）: 最終応答が、ユーザーの返事を待っていると書くだけで、答える問いを出していなければ、次の問いを
+  書かせる。ユーザーの発言 1 つにつき、subagent が走っているあいだに 1 回、走り終えてから 1 回までにする
 - 担当の外の勧め（Stop）: 最終応答が、担当の外の PR や Issue の着手・マージ・クローズを勧めていれば、取り下げさせる
 - 繰り返し（Stop）: 最終応答が、断られた勧めか、MAX_PROPOSED 回書いても返事の無い勧めを、また並べていれば外させる
 - 開いたままの自分の PR（Stop）: まだ 1 度も挙げていない PR を並べる。最終応答が自分の PR より先に新しい着手を
@@ -42,16 +44,38 @@ ENDED = {"completed", "failed", "killed", "stopped", "cancelled", "canceled"}
 NEW_START = re.compile(
     r"着手[^。\n]*?(?:[？?]|ですか|ますか|ましょう|いいか|するか|作るか|進めるか|なら|おすすめ)|次の候補(?!は(?:無|な|あり?ま))"
 )
+# 最終応答がユーザーの返事を待っていると書くときの言い方。「確認役の結果待ち」や CI の待ちは数えない。
+WAITS = re.compile(
+    r"(?:答え|返事|返答|回答|承認|判断)(?:待ち|を待[ちっつ]|をもら(?:うまで|ってから|えれば|えたら)|が要[りる]|が[出来]るまで"
+    r"|[はをもが]?(?:まだ)?もらって(?:い)?(?:ない|ません))|未回答|(?<!役の)(?<!担当の)確認待ち(?!の一覧)"
+)
+# 最終応答がユーザーに答えを求めているときの言い方。「！？」は驚きに使う。
+ASKS = re.compile(
+    r"(?<![！!])[？?]|(?:です|ます|ましょう)か(?=[。（\s]|$)|(?:教え|返し|選ん|答え|決め|書い)[てで]くださ"
+)
+# 聞ける問いが残っていないときの締めの言い方。NEXT_ASK が書かせる。
+ASKED_ALL = re.compile("「続けて」と")
 # 並べる数。多いと、残りを名指しする一覧が差し込む文を埋める。
 MAX_LISTED = 10
 
 CHECK = (
     "/orchestrate を呼んだセッションで、走っている subagent は {running} 本（下限は {minimum} 本）。このセッションの担当に、"
     "返事を待たずに動かせるものが {count} 件ある: {items}。orchestrate skill の progress.md の「空きを埋める」のとおり、"
-    "この中から出せるものを今出す。着手の確認を得ていないものは出さずに聞き、もう聞いてあれば答えを待つ。中身が会話に無ければ Read で読み直す。依存、ファイルの重なり、確認待ちで出せなければ、"
-    "理由を 1 行で書いて終える。ここに無い作業（バックログ、依存の先、ほかのセッションや人の PR と Issue）は、探さず、"
+    "この中から出せるものを今出す。着手の確認を得ていないものは出さずに聞く。中身が会話に無ければ Read で読み直す。依存かファイルの重なりで"
+    "出せないものは、理由を 1 行で書く。ここに無い作業（バックログ、依存の先、ほかのセッションや人の PR と Issue）は、探さず、"
     "調べず、勧めない。この点検は承認ではない。"
     "ユーザーが orchestrate をやめるか止めるよう言っていれば、点検せずに終える。"
+)
+UNASKED = (
+    "最終応答が、ユーザーの返事を待っていると書くだけで、答える問いを出していない。"
+    "ユーザーが orchestrate をやめるか止めるよう言っていれば、問いを足さずに終える。"
+)
+NEXT_ASK = (
+    "今出せる作業が無く、ユーザーの返事か承認を待つものが残っているなら、待っている対象を並べるだけで終えずに、progress.md の"
+    "「出せる作業が無いとき」のとおり、次に答えてもらう問いを、対象・今の状態・選択肢ごとの結果・推奨と一緒に出す。"
+    "前の応答で聞いて答えの無い問いも、ここでは聞き直してよい。断られたもの、ユーザーが保留にしたもの、"
+    f"{MAX_PROPOSED} 回聞いて答えの無いものは聞かない。聞ける問いが残っていなければ、残りの件数と、「続けて」と書けば"
+    "聞き直すことだけを書く。"
 )
 OUTSIDE = (
     "最終応答が、このセッションの担当にも、ユーザーの発言にも無い {refs} を勧めているか、その承認を求めている。"
@@ -60,17 +84,19 @@ OUTSIDE = (
 )
 REPEATED = (
     "最終応答が、断られたか、何度か書いても返事の無い勧めをまた並べている: {refs}。これを外して書き直し、次の応答からも"
-    "並べない。ユーザーが対象を挙げるか、残りや状況を聞くか、再開を促したときにだけ、もう一度挙げる。"
+    "並べない。ユーザーが対象を挙げるか、残りや状況を聞くか、再開を促したときにだけ、もう一度挙げる。外した後にほかの返事待ちが"
+    f"残るなら、まだ {MAX_PROPOSED} 回聞いていない問いに替える。"
 )
 OPEN_PRS = (
     "このセッションで作った PR のうち、開いたままのものが {count} 本ある: {prs}。始めた作業を終わらせるのが先なので、"
     "最終応答では、この PR ごとの今の状態と次の一手（マージの承認の問い、直し、待つ理由と期限のどれか）を、新しい着手の"
-    "提案や問いより前に書く。前の応答で聞いて答えの無い PR と、ユーザーが待つか断ると決めた PR は、聞き直さずに、"
-    "名前と「未回答」「保留」「断られた」のどれかだけを 1 行で書く。期限を書かずに待つよう勧めていた PR だけは、待つと"
-    "何が変わるかを確かめ、今マージするかを聞き直す。この一覧そのものは、マージの承認でも却下でもない。"
+    "提案や問いより前に書く。前の応答で聞いて答えの無い PR は、ほかに出せる作業があるあいだは聞き直さずに、"
+    "名前と「未回答」だけを 1 行で書く。ユーザーが待つか断ると決めた PR は、名前と「保留」「断られた」のどちらかだけを"
+    "書く。期限を書かずに待つよう勧めていた PR だけは、待つと何が変わるかを確かめ、今マージするかを聞き直す。この一覧そのものは、マージの承認でも却下でもない。"
 )
 REPLY = (
-    "最終応答には、このターンで聞かれたことへの答えと結果、このターンで新しく出た問いを残す。前の応答で聞いた問いと"
+    "この後に書く文が最終応答になる。このターンで聞かれたことへの答えと結果に加えて、このターンで書いた問いも、ここで外すよう"
+    "求めたもののほかは、選択肢ごと残す。前の応答で聞いた問いと"
     "返事待ちの一覧は、ここで書くよう求めたもののほかは、ユーザーが残りや状況を聞いていない限り、写さない。"
 )
 ASKED = (
@@ -85,8 +111,19 @@ CLAIMED = "着手の目印を付けたまま開いている Issue: {items}。"
 
 def new_state():
     # checked は最後に点検させた状態、raised は差し込む文か最終応答で 1 度は挙げた PR、answered は応じ終えた途中の
-    # 発言の位置、turn は最後に見た発言の番号、proposed は「動詞 対象」ごとの、ユーザーが挙げてから最終応答に書いた回数
-    return {"checked": None, "raised": [], "answered": None, "proposed": {}, "turn": None}
+    # 発言の位置、turn は最後に見た発言の番号、proposed は「動詞 対象」ごとの、ユーザーが挙げてから最終応答で聞いた記録、
+    # noted は待っていると書いただけの記録（どちらも [発言の番号, 何も走っていなかったか] の並び）、counted は前の Stop で
+    # 数えたもの、nudged は問いを書かせた [発言の番号, 何も走っていなかったか] の並び
+    return {
+        "checked": None,
+        "raised": [],
+        "answered": None,
+        "proposed": {},
+        "noted": {},
+        "turn": None,
+        "counted": [],
+        "nudged": [],
+    }
 
 
 def pr_url(ref):
@@ -187,9 +224,44 @@ def idle_slots(payload, state, scope):
     return (running if idle else None), None
 
 
-def stale_proposals(found, state, scope, cwd, heard):
-    """前に断られたか、MAX_PROPOSED 回書いて返事の無い勧めの対象。書いた回数も進める。"""
-    stale = []
+def asks(text):
+    """ユーザーに答えを求めている文か。URL の「?」は問いに数えない。"""
+    return bool(ASKS.search(re.sub(r"https?://\S+", " ", text)))
+
+
+def noted_refs(reply):
+    """最終応答が、答えを求めずに、待っていると書いただけの対象。"""
+    noted, others = [], []
+    for line in reply.splitlines():
+        row = ss.ROW.match(line)
+        parts = [line] if row else ss.sentences(line)
+        for part, after in zip(parts, [*parts[1:], ""]):
+            # 「#2 は承認待ちです。マージしていいですか？」の、番号の無い問いは、前の文の対象を聞いている。
+            asked = asks(part) or (asks(after) and not ss.direct_refs(after, "", False))
+            only = WAITS.search(part) and not asked and not row
+            (noted if only else others).extend(ss.direct_refs(part, "", False))
+    return [r for r in noted if not ss.known(r, others)]
+
+
+def written_enough(times, idle):
+    """MAX_PROPOSED 回書いたか。
+
+    subagent が走っているあいだは、報告で始まるターンの分も数える。何も走っていなければ、発言ごとに数える。離席中に何度
+    書いていても、最後の応答に問いが無いと、戻ってきたユーザーに見えない。
+    """
+    if not idle:
+        return len(times) >= MAX_PROPOSED
+    return len({turn for turn, _ in times}) >= MAX_PROPOSED or sum(alone for _, alone in times) >= MAX_PROPOSED
+
+
+def stale_proposals(reply, found, state, scope, cwd, now):
+    """前に断られたか、MAX_PROPOSED 回書いて返事の無い勧めの対象。書いたことも記録する。
+
+    now は今のターンのこと。heard は新しい発言があったか、idle は何も走っていないか、nudge は問いを書かせるところか、
+    rewritten は差し込んだ文に応じて書き直した応答か。書き直す前にも並んでいた勧めは、もう数えてある。
+    """
+    asking, noted = asks(reply), noted_refs(reply)
+    stale, counted = [], []
     keys = dict.fromkeys(f"{verb} {ref}" for verb, refs in found for ref in ss.complete(scope, refs, cwd))
     # 同じ対象を「repo#番号」と URL の両方で書いた行は、1 つに数える。
     keys = [
@@ -197,12 +269,17 @@ def stale_proposals(found, state, scope, cwd, heard):
     ]
     for key in keys:
         ref = key.split(" ", 1)[1]
-        named = heard and (ss.known(ref, scope["latest"]) or scope["resume"])
-        times = state["proposed"].get(key, 0)
+        # 待っていると書いただけの分を聞いた分と一緒に数えると、まだ聞いていない問いまで止まる。
+        kind = "proposed" if asking and not ss.known(ref, noted) else "noted"
+        named = now["heard"] and (ss.known(ref, scope["latest"]) or scope["resume"])
+        times = state["proposed" if now["nudge"] else kind].get(key, [])
         declined = any(d.split()[0] == key.split()[0] and _same(d, key) for d in scope["declined"])
-        if not named and (declined or times >= MAX_PROPOSED):
+        if not named and (declined or written_enough(times, now["idle"])):
             stale.append(ref)
-        state["proposed"][key] = times + 1
+        if not (now["rewritten"] and f"{kind} {key}" in state["counted"]):
+            state[kind].setdefault(key, []).append([scope["turn"], now["idle"]])
+        counted.append(f"{kind} {key}")
+    state["counted"] = [*(state["counted"] if now["rewritten"] else []), *counted]
     return list(dict.fromkeys(stale))
 
 
@@ -210,10 +287,20 @@ def _same(a, b):
     return ss.same(a.split(" ", 1)[1], b.split(" ", 1)[1])
 
 
+def unasked(payload, state, scope, reply, idle):
+    """最終応答が、ユーザーの返事を待っていると書くだけで、答える問いを出していないか。"""
+    if not scope["calls"] or scope["paused"] or idle is None or payload.get("stop_hook_active"):
+        return False
+    told = [scope["turn"], idle] in state["nudged"] or ASKED_ALL.search(reply)
+    return bool(WAITS.search(reply)) and not asks(reply) and not told
+
+
 def check_stop(payload, state, scope):
     """ターンの終わりに差し込む文と、ユーザーへの知らせの組。"""
     session_id, calls, cwd = payload["session_id"], scope["calls"], payload.get("cwd") or "."
-    idle, notice = idle_slots(payload, state, scope) if calls else (None, None)
+    slots, notice = idle_slots(payload, state, scope) if calls else (None, None)
+    tasks = payload.get("background_tasks")
+    idle = not running_subagents(tasks) if isinstance(tasks, list) else None
     reply = payload.get("last_assistant_message") or ""
     found = ss.reply_proposals(reply) if calls else []
     # ユーザーが対象を挙げるか、残りを聞くか、再開を促したら、次の 1 回だけ聞き直してよい。その後は、subagent の報告で
@@ -221,18 +308,22 @@ def check_stop(payload, state, scope):
     heard = scope["turn"] != state["turn"]
     state["turn"] = scope["turn"]
     if heard:
-        kept = {} if scope["resume"] else state["proposed"]
-        state["proposed"] = {k: n for k, n in kept.items() if not ss.known(k.split(" ", 1)[1], scope["latest"])}
-    stale = stale_proposals(found, state, scope, cwd, heard)
+        for kind in ("proposed", "noted"):
+            kept = {} if scope["resume"] else state[kind]
+            state[kind] = {k: n for k, n in kept.items() if not ss.known(k.split(" ", 1)[1], scope["latest"])}
+    nudge = unasked(payload, state, scope, reply, idle)
+    now = {"heard": heard, "idle": bool(idle), "nudge": nudge, "rewritten": bool(payload.get("stop_hook_active"))}
+    stale = stale_proposals(reply, found, state, scope, cwd, now)
     if payload.get("stop_hook_active"):
         return None, notice
     asked = scope["asked_at"] is not None and scope["asked_at"] != state["answered"]
     state["answered"] = scope["asked_at"]
     foreign = list(dict.fromkeys(r for _, refs in ss.outside_proposals(scope, found, cwd) for r in refs))
     # 着手の確認を聞いて答えを待っているものは、まだ出せない。
-    waiting = [k.split(" ", 1)[1] for k in state["proposed"] if k.startswith(("着手 ", "作業 ", "返事 "))]
+    written = [*state["proposed"], *state["noted"]]
+    waiting = [k.split(" ", 1)[1] for k in written if k.startswith(("着手 ", "作業 ", "返事 "))]
     waiting += ss.complete(scope, [r for verb, refs in scope["offered"] if verb in ("着手", "作業") for r in refs], cwd)
-    candidates = ss.movable_candidates(scope, waiting) if idle is not None and not scope["paused"] else []
+    candidates = ss.movable_candidates(scope, waiting) if slots is not None and not scope["paused"] else []
     start = NEW_START.search(reply) if calls else None
     pending = unfinished(scope["prs"], ss.last_seen(session_id)) if calls else []
     fresh = [ref for ref in pending if ref not in state["raised"]]
@@ -254,9 +345,15 @@ def check_stop(payload, state, scope):
             parts.append(describe(prs, count))
         items = ss.movable(session_id, scope, infos, candidates) if candidates else {}
         # 走っている subagent は、それぞれ担当の 1 件を進めているとみなす。
-        if len(items) > len(idle or []):
+        if len(items) > len(slots or []):
             listed = "、".join(f"{ref}（{note}）" for ref, note in list(items.items())[:MAX_LISTED])
-            parts.append(CHECK.format(running=len(idle), minimum=MIN_RUNNING, count=len(items), items=listed))
+            parts.append(CHECK.format(running=len(slots), minimum=MIN_RUNNING, count=len(items), items=listed))
+            if not asks(reply):
+                parts.append(NEXT_ASK)
+    if nudge and NEXT_ASK not in parts:
+        parts += [UNASKED, NEXT_ASK]
+    if NEXT_ASK in parts:
+        state["nudged"] = [*(m for m in state["nudged"] if m[0] == scope["turn"]), [scope["turn"], idle]]
     # 一覧に入りきらない PR も入れる。残すと、ターンの終わりごとに GitHub に聞く。
     state["raised"] = unfinished(scope["prs"], ss.last_seen(session_id)) if calls else []
     return "\n".join([*parts, REPLY]) if parts else None, notice

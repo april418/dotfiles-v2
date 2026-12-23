@@ -188,7 +188,7 @@ class SlotsGuardTest(HookTest):
             "残りの#2 をマージしていいですか？その後 9 に着手していいですか？",
             "PR#2 と PR 3 のマージ待ちです。9 に着手していいですか？",
             "デプロイが終わりました。",
-            "実行役が 12 に着手しました。b#2 はマージの承認待ちです。",
+            "実行役が 12 に着手しました。b#2 はマージの承認待ちです。マージしていいですか？",
             "着手の目印を外しました。",
             "次の候補はありません。",
             # 差し込む文が求める、変わっていない返事待ちの書き方。
@@ -600,11 +600,149 @@ class SlotsGuardTest(HookTest):
         for _ in range(2):
             self.stop(last_assistant_message=reply)
         self.assertIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+        for text in ("続けて", "聞いて"):
+            with self.subTest(text=text):
+                self.add(user(text))
+                self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+                # subagent の報告で始まるターンが続いても、促された 1 回を使い回さない。
+                self.stop(last_assistant_message=reply)
+                self.assertIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_waiting_without_a_question_is_asked(self):
+        """返事待ちだと書くだけで、答える問いを出さずに終えるターン。"""
+        self.add(*WORK)
+        self.github({task: working("確認待ち") for task in TASKS})
+        for reply in (
+            "今出せる作業は無いです。#7 は PR のマージの承認待ちで、#8 は始める順の答えを待っています。",
+            "残りの 3 件は、どれも返事をもらうまで動かせません。",
+            "#7 は判断待ちです。詳しくは https://example.com/?a=1 にあります。",
+            "#7 と #8 は、まだ答えをもらっていないです。",
+            "残りは #7（未回答）と #8（未回答）です。",
+            "#7 はマスターの確認待ちです！？",
+        ):
+            with self.subTest(reply=reply):
+                self.add(user("説明を直して"))
+                context = self.context(self.stop(last_assistant_message=reply))
+                self.assertIn("「出せる作業が無いとき」", context)
+                self.assertNotIn("空きを埋める", context)
+                # 同じ発言の間は、もう差し込まない。
+                self.stop(stop_hook_active=True, last_assistant_message=reply)
+                self.assertNotIn("出せる作業が無いとき", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_waiting_is_asked_while_running_and_again_at_the_end(self):
+        """走っている subagent がいるあいだに 1 回、走り終えてから 1 回、問いを書かせる。"""
+        self.add(*WORK)
+        self.github({task: working("確認待ち") for task in TASKS})
+        reply = "#7 は実行役が作業中で、#8 は始める順の答え待ちです。"
+        asked = [
+            "出せる作業が無いとき" in self.context(self.stop(tasks, last_assistant_message=reply))
+            for tasks in (agents("a", "b"), agents("a"), (), ())
+        ]
+        self.assertEqual(asked, [True, False, True, False])
+
+    def test_waiting_is_left_alone_when_nothing_is_to_be_asked(self):
+        self.add(*WORK)
+        self.github({task: working("確認待ち") for task in TASKS})
+        waiting = "#7 はマージの承認待ちです。"
+        cases = (
+            ("問いがある", waiting + "マージしますか？（マージする／まだしない）"),
+            ("句点の問いがある", waiting + "マージしていいですか。"),
+            ("答え方を書いてある", waiting + "「マージする」か「まだしない」で答えてください。"),
+            ("聞ける問いが残っていない", "返事待ちが 3 件あります。「続けて」と書けば聞き直します。"),
+            ("ユーザーの返事ではない", "#7 は確認役の結果待ちで、レビュー役の確認待ちと CI 待ちもあります。"),
+        )
+        for name, reply in cases:
+            with self.subTest(name):
+                self.add(user("acme/app#7 の説明を直して"))
+                self.assertEqual(self.stop(last_assistant_message=reply), {})
+        self.add(user("今日はここまで。止めて"))
+        self.assertEqual(self.stop(last_assistant_message=waiting), {})
+        self.add(user("聞いて"))
+        self.assertIn("出せる作業が無いとき", self.context(self.stop(last_assistant_message=waiting)))
+
+    def test_waiting_in_a_session_without_orchestrate_is_left_alone(self):
+        self.add(user("PR を作って"), *created("acme/b#2"))
+        self.github({"acme/b#2": "OPEN"})
+        self.assertEqual(self.stop(last_assistant_message="b#2 はマージの承認待ちです。"), {})
+
+    def test_idle_check_keeps_the_question_of_the_turn(self):
+        """枠の点検は、待つと書かせて終えるのではなく、書いた問いを残させ、無ければ次の問いを書かせる。"""
+        self.add(*WORK)
+        context = self.context(self.stop(last_assistant_message="終わりました。"))
+        self.assertEqual(context.count("出せる作業が無いとき"), 1)
+        self.assertNotIn("答えを待つ。", context)
         self.add(user("続けて"))
+        context = self.context(self.stop(last_assistant_message="終わりました。#7 の説明を直しますか？"))
+        self.assertIn("空きを埋める", context)
+        self.assertNotIn("出せる作業が無いとき", context)
+        self.assertIn("このターンで書いた問いも", context)
+
+    def test_rewritten_reply_is_counted_once(self):
+        """差し込んだ文に応じて同じ問いを書き直しても、2 回聞いたことにはしない。"""
+        self.add(*WORK, *created("acme/b#2"))
+        self.github({"acme/b#2": "OPEN"})
+        reply = "acme/b#2 をマージしていいですか？"
+        for _ in range(2):
+            self.add(user("説明を直して"))
+            self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+            self.stop(stop_hook_active=True, last_assistant_message=reply)
+        self.add(user("説明を直して"))
+        context = self.context(self.stop(last_assistant_message=reply))
+        self.assertIn("並べている: acme/b#2", context)
+        self.assertIn("回聞いていない問いに替える", context)
+
+    def test_noted_wait_does_not_block_the_question(self):
+        """待っていると書いただけの回数で、まだ聞いていない問いまで止めない。"""
+        self.add(*WORK, *created("acme/b#2"))
+        self.github({"acme/b#2": "OPEN"})
+        self.stop()
+        running = agents("a", "b", "c")
+        noted = "acme/b#2 はマージの承認待ちです。"
+        for _ in range(3):
+            self.stop(running, last_assistant_message=noted)
+        self.assertIn("並べている: acme/b#2", self.context(self.stop(running, last_assistant_message=noted)))
+        # 走り終えて待つだけになったら、外させずに、問いにさせる。
+        self.add(user("説明を直して"))
+        context = self.context(self.stop(last_assistant_message=noted))
+        self.assertIn("出せる作業が無いとき", context)
+        self.assertNotIn("並べている", context)
+        self.assertEqual(self.stop(last_assistant_message="acme/b#2 をマージしていいですか？"), {})
+
+    def test_noted_wait_beside_another_question_is_not_counted_as_asked(self):
+        self.add(*WORK, *created("acme/b#2"))
+        self.github({"acme/b#2": "OPEN"})
+        self.stop()
+        for _ in range(2):
+            self.add(user("説明を直して"))
+            self.stop(last_assistant_message="acme/b#2 はマージの承認待ちです。acme/app#7 に着手していいですか？")
+        self.add(user("説明を直して"))
+        self.assertNotIn(
+            "並べている", self.context(self.stop(last_assistant_message="acme/b#2 をマージしていいですか？"))
+        )
+
+    def test_question_written_while_the_user_is_away_stays_in_the_last_reply(self):
+        """離席中に報告ごとに書いた問いは止めるが、走り終えた最後の応答からは外させない。"""
+        self.add(*WORK, *created("acme/b#2"))
+        self.github({"acme/b#2": "OPEN"})
+        self.stop()
+        reply = "acme/b#2 をマージしていいですか？"
+        running = agents("a", "b", "c")
+        found = ["並べている" in self.context(self.stop(running, last_assistant_message=reply)) for _ in range(3)]
+        self.assertEqual(found, [False, False, True])
         self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
-        # subagent の報告で始まるターンが続いても、促された 1 回を使い回さない。
-        self.stop(last_assistant_message=reply)
-        self.assertIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_telling_not_to_ask_does_not_reset_the_count(self):
+        self.add(*WORK, *created("acme/b#2"))
+        self.github({"acme/b#2": "OPEN"})
+        self.stop()
+        reply = "acme/b#2 をマージしていいですか？"
+        for text in ("説明を直して", "ありがとう"):
+            self.add(user(text))
+            self.stop(last_assistant_message=reply)
+        for text in ("もう聞いてくれなくていい", "もう聞いてほしくない", "聞いてよく分かった"):
+            with self.subTest(text=text):
+                self.add(user(text))
+                self.assertIn("並べている", self.context(self.stop(last_assistant_message=reply)))
 
     def test_broken_records_are_skipped(self):
         with self.transcript.open("a", encoding="utf-8") as f:
