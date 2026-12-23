@@ -25,6 +25,7 @@
 skill の frontmatter の hooks に登録すると、/resume で外れる。
 """
 
+import functools
 import json
 import os
 import re
@@ -51,6 +52,10 @@ WAITS = re.compile(
     r"(?:答え|返事|返答|回答|承認|判断)(?:待ち|を待[ちっつ]|をもら(?:うまで|ってから|えれば|えたら)|が要[りる]|が[出来]るまで"
     r"|[はをもが]?(?:まだ)?もらって(?:い)?(?:ない|ません))|未回答|(?<!役の)(?<!担当の)確認待ち(?!の一覧)"
 )
+# 返事待ちが残っていないと書くときの言い方。
+NO_WAITS = re.compile(
+    r"(?:待ち|未回答)(?:の\S{1,4}?)?(?:は|も)?\s*(?:もう|特に|今は)?\s*(?:無[いし]|な(?:い|し|かった)|あり?ませ|0 ?件)"
+)
 # 最終応答がユーザーに答えを求めているときの言い方。「！？」は驚きに使う。
 ASKS = re.compile(
     r"(?<![！!])[？?]|(?:です|ます|ましょう)か(?=[。（\s]|$)|(?:教え|返し|選ん|答え|決め|書い)[てで]くださ"
@@ -61,7 +66,7 @@ MAX_LISTED = 10
 CHECK = (
     "/orchestrate を呼んだセッションで、走っている subagent は {running} 本（下限は {minimum} 本）。このセッションの担当に、"
     "返事を待たずに動かせるものが {count} 件ある: {items}。orchestrate skill の progress.md の「空きを埋める」のとおり、"
-    "この中から出せるものを今出す。着手の確認を得ていないものは出さずに聞く。中身が会話に無ければ Read で読み直す。依存かファイルの重なりで"
+    "この中から出せるものを今出す。着手の確認を得ていないものは{unconfirmed}。中身が会話に無ければ Read で読み直す。依存かファイルの重なりで"
     "出せないものは、理由を 1 行で書く。ここに無い作業（バックログ、依存の先、ほかのセッションや人の PR と Issue）は、探さず、"
     "調べず、勧めない。この点検は承認ではない。"
     "ユーザーが orchestrate をやめるか止めるよう言っていれば、点検せずに終える。"
@@ -229,15 +234,14 @@ def asks(text):
 
 
 def written_enough(times, turn, idle, requested):
-    """返事の無い同じ勧めを、もう書かせないか。
+    """返事の無い同じ勧めを、もう書かせないか。requested は、始めた作業か頼まれた作業かを返す関数。
 
-    始めた作業と頼まれた作業の問い（requested）は、発言をまたいだ回数では止めない。別の話をしていて流れた問いと、答えたくない
-    問いは、回数では見分けられない。止めるのは、subagent の報告のたびに同じ発言のあいだに書く分だけにする。走り終えた
-    最後の応答では、それまでに書いた分を数えない。問いが無いと、離席から戻ったユーザーに見えない。
+    始めた作業と頼まれた作業の問いは、発言をまたいだ回数では止めない。別の話をしていて流れた問いと、答えたくない問いは、
+    回数では見分けられない。止めるのは、subagent の報告のたびに同じ発言のあいだに書く分だけにする。走り終えた最後の
+    応答では、それまでに書いた分を数えない。問いが無いと、離席から戻ったユーザーに見えない。
     """
-    if requested:
-        times = [t for t, alone in times if t == turn and (alone or not idle)]
-    return len(times) >= MAX_PROPOSED
+    within = [t for t, alone in times if t == turn and (alone or not idle)]
+    return len(within if len(times) >= MAX_PROPOSED and requested() else times) >= MAX_PROPOSED
 
 
 def stale_proposals(reply, found, state, scope, cwd, now):
@@ -255,11 +259,12 @@ def stale_proposals(reply, found, state, scope, cwd, now):
     # 待っていると書いただけの分を聞いた分と一緒に数えると、まだ聞いていない問いまで止まる。
     kind = "proposed" if asks(reply) else "noted"
     for key in keys:
-        ref = key.split(" ", 1)[1]
+        verb, ref = key.split(" ", 1)
         named = now["heard"] and (ss.known(ref, scope["latest"]) or scope["resume"])
         times = state["proposed" if now["nudge"] else kind].get(key, [])
         declined = any(d.split()[0] == key.split()[0] and _same(d, key) for d in scope["declined"])
-        enough = written_enough(times, scope["turn"], now["idle"], ss.requested(scope, ref))
+        requested = functools.partial(ss.requested, scope, ref, verb)
+        enough = written_enough(times, scope["turn"], now["idle"], requested)
         if not named and (declined or enough):
             stale.append(ref)
         if not (now["rewritten"] and f"{kind} {key}" in state["counted"]):
@@ -278,7 +283,7 @@ def unasked(payload, state, scope, reply, idle):
     if not scope["calls"] or scope["paused"] or idle is None or payload.get("stop_hook_active"):
         return False
     told = [scope["turn"], idle] in state["nudged"]
-    return bool(WAITS.search(reply)) and not asks(reply) and not told
+    return bool(WAITS.search(NO_WAITS.sub(" ", reply))) and not asks(reply) and not told
 
 
 def check_stop(payload, state, scope):
@@ -314,7 +319,8 @@ def check_stop(payload, state, scope):
     candidates = ss.movable_candidates(scope, waiting) if slots is not None and not scope["paused"] else []
     start = NEW_START.search(reply) if calls else None
     pending = unfinished(scope["prs"], ss.last_seen(session_id)) if calls else []
-    fresh = [ref for ref in pending if ref not in state["raised"]]
+    # 質問に答えたターンでは並べず、次のターンの終わりに回す。
+    fresh = [ref for ref in pending if ref not in state["raised"] and not talking]
     parts = [OUTSIDE.format(refs="、".join(foreign))] if foreign else []
     repeated = [r for r in stale if not ss.known(r, foreign)]
     parts += [REPEATED.format(refs="、".join(repeated))] if repeated else []
@@ -329,13 +335,15 @@ def check_stop(payload, state, scope):
         prs, count, infos = open_prs(session_id, scope, hidden, candidates)
         before = unnamed(reply[: start.start()], prs) if start else []
         new = [ref for ref in unnamed(reply, prs) if ref not in state["raised"]]
-        if (before or new) and ASKED[:10] not in "".join(parts):
+        if (before or (new and not talking)) and ASKED[:10] not in "".join(parts):
             parts.append(describe(prs, count))
         items = ss.movable(session_id, scope, infos, candidates) if candidates else {}
         # 走っている subagent は、それぞれ担当の 1 件を進めているとみなす。
         if len(items) > len(slots or []):
             listed = "、".join(f"{ref}（{note}）" for ref, note in list(items.items())[:MAX_LISTED])
-            parts.append(CHECK.format(running=len(slots), minimum=MIN_RUNNING, count=len(items), items=listed))
+            confirm = "出さない" if talking else "出さずに聞く"
+            check = {"running": len(slots), "minimum": MIN_RUNNING, "count": len(items), "items": listed}
+            parts.append(CHECK.format(**check, unconfirmed=confirm))
             if not talking and not asks(reply):
                 parts.append(NEXT_ASK)
     if nudge and NEXT_ASK not in parts:
@@ -343,7 +351,8 @@ def check_stop(payload, state, scope):
     if NEXT_ASK in parts:
         state["nudged"] = [*(m for m in state["nudged"] if m[0] == scope["turn"]), [scope["turn"], idle]]
     # 一覧に入りきらない PR も入れる。残すと、ターンの終わりごとに GitHub に聞く。
-    state["raised"] = unfinished(scope["prs"], ss.last_seen(session_id)) if calls else []
+    raised = unfinished(scope["prs"], ss.last_seen(session_id)) if calls else []
+    state["raised"] = [ref for ref in raised if ref in state["raised"]] if talking else raised
     return "\n".join([*parts, REPLY]) if parts else None, notice
 
 

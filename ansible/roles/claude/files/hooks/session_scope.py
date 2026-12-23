@@ -123,14 +123,26 @@ DECLINE = re.compile(
 DECLINED_ROW = re.compile(
     r"[はを:：\s]*(?:まだ|今は)?\s*(?:(?:マージ|着手|クローズ)(?:は|を)?)?\s*(?:しない|待つ|見送る?|やめる|保留(?:にする)?|あとで|後で|残す|断る)[。\s]*"
 )
-# 次に進められるものを尋ねる言い方。返事待ちの話なので、答えの後に問いを続けてよい。
+# 返事待ちの作業、次の作業、進み具合を尋ねる言い方。返事待ちの話なので、答えの後に問いを続けてよい。
 NEXT_WORK = re.compile(
-    r"(?:[他外]|ほか)に(?:も|は)?[^。？?\n]*(?:やる|やれ|でき)|(?:マージ|着手)できる(?:もの|やつ|の)"
+    r"(?:[他外]|ほか)に(?:も|は)?[^。？?\n]*(?:やる|やれ|でき)|(?:次|あと)(?:に|は|の)?(?:何|なに|どう|やる|する|[？?])"
+    r"|(?:判断|確認|承認|返事|回答|答え)待ち|未回答|(?:確認|判断|決め|答え)(?:すれば|れば|する|る)?(?:こと|もの|の|いい)"
+    r"|(?:マージ|着手)できる(?:もの|やつ|の)|進められる|止まって|進捗|状況|^\s*(?:完了|終わった|どう|(?:いま|今)?どのくらい)[？?]"
 )
 # ユーザーが質問か相談をしているときの言い方。
 QUESTIONING = re.compile(
-    r"[？?]\s*$|(?:です|ます|ません|でしょう)か[。\s]*$|(?:かな|だっけ)[。\s]*$|教えて|" + WHY.pattern
+    r"[？?]\s*$|(?:です|ます|ません|でしょう)か[。\s]*$|(?:かな|っけ|どういうこと)[。\s]*$|教えて|説明して|"
+    + WHY.pattern
 )
+# 発言が、直前の問いを断る言葉だけでできているときの形。「ログの行は残す」のような別の頼みは、断りに数えない。
+# 「後で」「待って」は対象が決まらないので、断りではなく未回答として扱う。
+DECLINE_ONLY = re.compile(
+    r"(?:(?:いや|いえ|ううん|まだ|今回?は|それは|どっちも|どちらも|両方|全部|やっぱり?|とりあえず|一旦|いったん)[\s、,]*)*"
+    r"(?:(?:マージ|着手|クローズ|PR)\s*[はをも]?\s*)?(?:し(?:ない|なくて)|やめ(?:る|て|とく|ておく|ときます)?|待つ|見送(?:る|り)?|保留"
+    r"|決めない|断る|不要|[い要]らない|そのまま|残す|足さない|立てない)(?:で|に)?(?:する|して)?(?:おいて|おく|ください|いい|よ|ね|です|ます)*"
+    r"[。！!\s]*|自分で[^。\n]{0,12}"
+)
+UNDECIDED = re.compile(r"^\s*(?:ちょっと|少し|まだ)?\s*(?:待って|(?:後|あと)(?:で|回し))")
 # バックログを回すよう言う言い方。
 BACKLOG = re.compile(
     r"(?:バックログ|(?:開いている|残りの|[ほ他]か?の)\s*(?:Issue|課題)|Issue\s*を.*(?:全部|すべて|順)).*"
@@ -812,9 +824,11 @@ def asks_leftovers(text):
 
 
 def asks_question(text):
-    """質問か相談か。「直してくれる？」のような頼みと、残りか次に進められるものを尋ねるものは除く。"""
-    if LEFTOVERS.search(text) or NEXT_WORK.search(text):
+    """質問か相談か。「直してくれる？」のような頼み、再開の促し、残りや返事待ちを尋ねるものは除く。"""
+    if LEFTOVERS.search(text) or NEXT_WORK.search(text) or GO_AHEAD.search(text):
         return False
+    # URL と括弧の中の「?」は問いではない。
+    text = re.sub(r"https?://\S+|\([^()]*\)", " ", text)
     return any(QUESTIONING.search(s) and ("教えて" in s or not ASKED_TO.search(s)) for s in sentences(text))
 
 
@@ -906,7 +920,7 @@ def hear(scope, text, cwd):
     mention(scope, asked)
     if not granted and not asked and not refused:
         offered = [*scope["offered"], *reply_proposals(scope["reply"])]
-        if len(text.strip()) <= 20 and DECLINE.search(text):
+        if DECLINE_ONLY.fullmatch(text.strip()):
             # 「まだ待つ」のような、直前の問いへの断り
             decline(scope, offered, cwd)
         elif PICK_ONLY.fullmatch(text.strip()) and PICK.search(text):
@@ -993,7 +1007,7 @@ def hear_answers(scope, result, cwd):
                 [*a, *b] for a, b in zip((granted, asked, refused, banned, closing), more)
             )
             if not chosen and not granted and not asked and not refused:
-                if len(rest) <= 20 and DECLINE.search(rest):
+                if len(rest) <= 20 and DECLINE.search(rest) and not UNDECIDED.search(rest):
                     turned += subject
                 elif PICK_ONLY.fullmatch(rest):
                     granted += subject or (direct_refs("\n".join(rows)) if PICK.search(rest) else [])
@@ -1104,6 +1118,8 @@ def read_entry(scope, entry, offset):
         scope["asked_at"] = None
     elif queued_text(entry):
         hear(scope, queued_text(entry), cwd)
+        # 作業の途中に届いた質問には合間に答えるので、ターンの終わりには話が済んでいる。
+        scope["question"] = False
         if asks_leftovers(queued_text(entry)):
             scope["asked_at"] = offset
     content = (entry.get("message") or {}).get("content")
@@ -1177,10 +1193,19 @@ def owned(scope):
     return [*scope["prs"], *scope["issues"], *scope["claimed"]]
 
 
-def requested(scope, ref):
-    """始めた作業か、ユーザーに頼まれたものか。自分で立てただけの Issue は入らない。"""
+def requested(scope, ref, verb=""):
+    """始めた作業か、ユーザーに頼まれたものか。
+
+    自分で立てた Issue は、親が頼まれた作業のもの（計画の sub-issue）だけを入れる。作業中に見えた課題には親が無い。
+    """
     held = [r for r, on in scope["claimed"].items() if on]
-    return known(ref, [*scope["prs"], *held, *scope["named"], *scope["picked"]])
+    asked = [*scope["prs"], *held, *scope["named"], *scope["picked"]]
+    if known(ref, asked):
+        return True
+    if known(ref, scope["issues"]):
+        load_parents([ref])
+        return known(_parents[ref], [*asked, *scope["issues"]])
+    return scope["backlog"] and verb in BACKLOG_VERBS
 
 
 def guessed(scope, ref, closing):

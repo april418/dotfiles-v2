@@ -410,6 +410,13 @@ class ScopeGuardTest(HookTest):
                 with self.subTest(text=text, question=question):
                     self.assert_passed(self.ask(question, "進める", "まだ待つ"))
 
+    def test_unanswered_question_of_the_backlog_may_be_asked_again(self):
+        self.add(user(CALL.replace("作業を続けて", "")))
+        for text in ("説明を直して", "ログの形も変えて", "ありがとう", "テストも足して"):
+            with self.subTest(text=text):
+                self.add(user(text))
+                self.assert_passed(self.ask("acme/app#20 に着手していいですか？", "20 に着手", "まだ待つ"))
+
     def test_declined_question_is_not_repeated(self):
         question = f"{OWN} をマージしていいですか？"
         self.add(*WORK)

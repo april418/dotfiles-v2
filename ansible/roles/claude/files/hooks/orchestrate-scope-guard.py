@@ -139,8 +139,8 @@ def check_asks(tool, given, scope, session_id, cwd):
             continue
         declined = all(key in scope["declined"] for key in keys)
         earlier = [{t for t in state["asked"].get(key, []) if t < turn} for key in keys]
-        unrequested = not any(ss.requested(scope, r) for r in refs)
-        if declined or (unrequested and all(len(turns) >= 2 for turns in earlier)):
+        repeated = all(len(turns) >= 2 for turns in earlier)
+        if declined or (repeated and not any(ss.requested(scope, r, verb) for r in refs)):
             return REPEATED.format(refs="、".join(refs), verb=verb)
     for verb, refs in found:
         for r in refs:

@@ -702,6 +702,7 @@ class SlotsGuardTest(HookTest):
             "545ってなんだっけ",
             "そういう判定は微妙かな",
             "使い方を教えて",
+            "詳しく説明して",
         ):
             with self.subTest(text=text):
                 self.add(user(text))
@@ -713,11 +714,84 @@ class SlotsGuardTest(HookTest):
             "残りは何がある？",
             "他にできることは？",
             "マージできるものはある？",
+            "次にやるべきことは？",
+            "判断待ちとかある？",
+            "今どのくらい？",
+            "進めてもらっていいですか？",
+            "この表に合わせて https://example.com/edit?gid=1",
+            "作者は分ける（別の人かも？）。並べ直す",
             "きいて",
         ):
             with self.subTest(text=text):
                 self.add(user(text))
                 self.assertIn("出せる作業が無いとき", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_question_during_the_work_does_not_hold_the_next_question(self):
+        """作業の途中に届いた質問には合間に答えるので、ターンの終わりには問いを出させる。"""
+        self.add(*WORK, user("説明を直して"), queued("この設定って何？"))
+        self.github({task: working("確認待ち") for task in TASKS})
+        self.assertIn(
+            "出せる作業が無いとき", self.context(self.stop(last_assistant_message="直しました。#7 は承認待ちです。"))
+        )
+
+    def test_nothing_waiting_is_not_asked(self):
+        self.add(*WORK)
+        self.github({task: working("確認待ち") for task in TASKS})
+        for reply in ("返事待ちは無いです。", "承認待ちのものはもうありません。", "未回答は 0 件です。"):
+            with self.subTest(reply=reply):
+                self.add(user("説明を直して"))
+                self.assertEqual(self.stop(last_assistant_message=reply), {})
+
+    def test_backlog_question_passed_over_is_still_asked(self):
+        """バックログを回すよう頼まれたセッションでは、着手の問いも頼まれた作業の問いである。"""
+        self.github({"acme/app#20": working(session="none")})
+        self.add(user(CALL.replace("作業を続けて", "")))
+        reply = "acme/app#20 に着手していいですか？"
+        for text in ("この設定って何？", "ログの形も変えて", "ありがとう", "テストも足して"):
+            with self.subTest(text=text):
+                self.add(user(text))
+                self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+        running = agents("a", "b", "c")
+        for _ in range(3):
+            self.stop(running, last_assistant_message=reply)
+        self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_planned_sub_issue_is_requested_work(self):
+        """計画で立てた sub-issue の問いは止めず、作業中に見えた課題の Issue の勧めは 2 回で止める。"""
+        self.github({"acme/app#50": working(), "acme/app#51": working(parent="acme/app#50"), "acme/app#60": working()})
+        self.add(*WORK, *opened("acme/app#50"), *opened("acme/app#51"), *opened("acme/app#60"))
+        self.stop()
+        for text in ("説明を直して", "ありがとう"):
+            self.add(user(text))
+            for number in (51, 60):
+                self.stop(last_assistant_message=f"acme/app#{number} に着手していいですか？")
+        self.add(user("テストも足して"))
+        for number, stopped in ((51, False), (60, True)):
+            with self.subTest(number=number):
+                context = self.context(self.stop(last_assistant_message=f"acme/app#{number} に着手していいですか？"))
+                self.assertEqual("並べている" in context, stopped)
+
+    def test_reply_about_another_topic_is_not_a_refusal(self):
+        """直前の問いに触れない短い頼みと、対象の決まらない「後で」を、断られたことにしない。"""
+        self.add(*WORK, *created("acme/b#2"))
+        self.github({"acme/b#2": "OPEN"})
+        reply = "acme/b#2 をマージしていいですか？"
+        ask = tool("mcp__ccd_turn__wrap_up", {"ask": reply, "actions": [{"label": "2 をマージ"}]})
+        for text in ("ちょっと待って", "後で", "ログの行は残す", "やっぱり文言はやめて"):
+            with self.subTest(text=text):
+                self.add(ask, user(text))
+                self.assertNotIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+        self.add(ask, user("マージはしない"))
+        self.assertIn("並べている", self.context(self.stop(last_assistant_message=reply)))
+
+    def test_new_pull_request_is_listed_after_the_question_is_answered(self):
+        self.add(*WORK)
+        self.stop()
+        self.add(*created("acme/b#2"), user("この設定って何？"))
+        self.github({"acme/b#2": "OPEN"})
+        self.assertEqual(self.stop(last_assistant_message="既定で有効です。"), {})
+        self.add(user("ありがとう"))
+        self.assertIn(url("acme/b#2"), self.context(self.stop(last_assistant_message="どういたしまして。")))
 
     def test_idle_check_does_not_add_a_question_while_the_user_is_asking(self):
         self.add(*WORK, user("この設定って何？"))
