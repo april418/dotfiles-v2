@@ -170,7 +170,8 @@ Codex はフックの `additionalContext` が上限を超えると、全文を�
 
 同じロールで、`ansible/roles/claude/files/agents/*.md` を Codex の subagent（`~/.codex/agents/<名前>.toml`）にする。
 frontmatter の `name` と `description`、本文を写し、`tools` と `model` は写さないので、ツールと権限は呼び出したセッションのものになる。
-`researcher` の説明にある「ファイルの書き換えとコマンドの実行はできない」は、Codex では成り立たない。
+`researcher` にはファイルを書き換えず、コマンドも実行しないよう指示する。Claude Code では `tools` でも制限するが、
+Codex では指示による制限であり、ツール自体を制限するわけではない。
 `explore.md` は Claude Code の組み込みの Explore を Haiku で動かすための上書きで、Codex では役目が無いので
 `ansible/roles/codex/vars/main.yml` の `codex_excluded_agents` で外している。
 frontmatter が無いか、`name` か `description` が無い md は、agent にせずに知らせる。
@@ -636,15 +637,17 @@ Linux では、`install.sh` が使う `unzip` と `gpg` を先に sudo でパッ
 | `~/.gemini/config/rules/character.md`        | 選択したキャラクター                                                                                                                        |
 
 Claude Code の機能を前提にした節（`ansible/roles/antigravity/vars/main.yml` の `antigravity_excluded_sections`）と、`files/rules/` の規則は
-入れていない。キャラクターの 2 つは、表の桁揃えの空白を詰めて置く。詰めないと `pico` が上限を超える。上限を超えたファイルは置かずに知らせる。
+入れていない。判断ログを参照する規則は、現在の会話内の作業メモに読み替えるよう `GEMINI.md` で指示する。
+キャラクター共通とキャラクター別の指示は、どのキャラクターでも表の桁揃えの空白と罫線を詰め、意味を変えずにサイズを抑える。
+上限を超えたファイルは置かずに知らせる。
 `AGENTS.md` の見出しを変えたり節を足したりしたら、`antigravity_excluded_sections` も見直す。一覧の見出しが `AGENTS.md` にあることと、
 どのキャラクターでも上限に収まることは、`tests/test_antigravity_instructions.py` が CI で確かめる。
 
 常に読む規則には、ファイルごとの上限とは別に、合計 20,000 トークンの枠がある。`agy` の記録ではトークン数がバイト数の 3 分の 1 ほどで、
-この数え方だと `pico` を選んだときに 3 つのファイルで約 16,000 トークンを使う。プロジェクトの `AGENTS.md` などと合わせて枠を超えると、
+選んだキャラクターによって 3 つのファイルの合計サイズは異なる。プロジェクトの規則に使える残りの枠は、この換算で約 60,000 バイトから
+3 つのファイルの合計サイズを引いた値が目安になる。プロジェクトの `AGENTS.md` などと合わせて枠を超えると、
 `agy` は大きいファイルから順に、本文の代わりにパスと `description` だけを読み込む。各ファイルの先頭の `description` はこのときに使われる。
-`pico` を選んだときに残る枠は約 11,900 バイトである。3 つのうちで最も大きいのは `GEMINI.md` なので、プロジェクトの規則がこれを超えると、
-承認の取り方などを書いた `GEMINI.md` がキャラクターより先に本文から外れることがある。
+サイズの大きい `GEMINI.md` に書いた承認の取り方などが、キャラクターの指示より先に本文から外れることもある。
 
 3 つのファイルは Antigravity のアプリと IDE も読む。同じ名前のファイルを手で書いていればプレイブックが置き換え、前の内容は Ansible の
 バックアップとして同じディレクトリに残る。`agy` の `/learn` で `~/.gemini/GEMINI.md` に保存した規則も次に流したときに置き換わるので、
