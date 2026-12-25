@@ -100,6 +100,19 @@ class AntigravityInstructionsTest(unittest.TestCase):
         kept = [h for h in headings(AGENTS) if h not in (*EXCLUDED, CHARACTER_SECTION)]
         self.assertEqual(headings(render("GEMINI.md.j2", CHARACTERS[0])), kept)
 
+    def test_decision_log_references_have_an_environment_fallback(self):
+        self.assertIn("判断ログ", EXCLUDED)
+        memory_rule = (ROLES / "claude/files/rules/memory-placement.md").read_text(encoding="utf-8")
+        self.assertIn("判断ログ", memory_rule)
+        self.assertIn("決まった前提", memory_rule)
+        for character in CHARACTERS:
+            with self.subTest(character=character):
+                generated = render("GEMINI.md.j2", character)
+                self.assertNotIn("判断ログ", headings(generated))
+                self.assertIn("判断ログの自動復元は行わない。", generated)
+                self.assertIn("現在の会話内の作業メモ", generated)
+                self.assertIn("別のセッションに自動で引き継がれるとは仮定しない。", generated)
+
     def test_character_keeps_the_text(self):
         section = re.search(rf"(?ms)^## {CHARACTER_SECTION}\n.*?(?=^## )", AGENTS).group(0)
         self.assertEqual(cells(evaluate("antigravity_character_common", CHARACTERS[0])), cells(section))

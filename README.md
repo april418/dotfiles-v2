@@ -637,7 +637,8 @@ Linux では、`install.sh` が使う `unzip` と `gpg` を先に sudo でパッ
 | `~/.gemini/config/rules/character.md`        | 選択したキャラクター                                                                                                                        |
 
 Claude Code の機能を前提にした節（`ansible/roles/antigravity/vars/main.yml` の `antigravity_excluded_sections`）と、`files/rules/` の規則は
-入れていない。キャラクターの 2 つは、表の桁揃えの空白を詰めて置く。詰めないと `pico` が上限を超える。上限を超えたファイルは置かずに知らせる。
+入れていない。判断ログを参照する規則は、現在の会話内の作業メモに読み替えるよう `GEMINI.md` で指示する。
+キャラクターの 2 つは、表の桁揃えの空白を詰めて置く。詰めないと `pico` が上限を超える。上限を超えたファイルは置かずに知らせる。
 `AGENTS.md` の見出しを変えたり節を足したりしたら、`antigravity_excluded_sections` も見直す。一覧の見出しが `AGENTS.md` にあることと、
 どのキャラクターでも上限に収まることは、`tests/test_antigravity_instructions.py` が CI で確かめる。
 
