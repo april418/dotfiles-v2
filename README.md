@@ -170,7 +170,8 @@ Codex はフックの `additionalContext` が上限を超えると、全文を�
 
 同じロールで、`ansible/roles/claude/files/agents/*.md` を Codex の subagent（`~/.codex/agents/<名前>.toml`）にする。
 frontmatter の `name` と `description`、本文を写し、`tools` と `model` は写さないので、ツールと権限は呼び出したセッションのものになる。
-`researcher` の説明にある「ファイルの書き換えとコマンドの実行はできない」は、Codex では成り立たない。
+`researcher` にはファイルを書き換えず、コマンドも実行しないよう指示する。Claude Code では `tools` でも制限するが、
+Codex では指示による制限であり、ツール自体を制限するわけではない。
 `explore.md` は Claude Code の組み込みの Explore を Haiku で動かすための上書きで、Codex では役目が無いので
 `ansible/roles/codex/vars/main.yml` の `codex_excluded_agents` で外している。
 frontmatter が無いか、`name` か `description` が無い md は、agent にせずに知らせる。
