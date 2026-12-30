@@ -1,3 +1,0 @@
----
-# 指示だけの再生成では Node.js のセットアップを行わない。通常の導入は tasks/main.yml が行う。
-dependencies: []

@@ -19,6 +19,8 @@ STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, 
 CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "dotfiles")
 # ansible/roles/dotfiles/tasks/record.yml が書く。
 APPLIED_FILE = os.path.join(STATE_DIR, "applied.json")
+# ansible/roles/agents/tasks/record.yml が書く。
+AGENT_APPLIED_FILE = os.path.join(STATE_DIR, "agent-config-applied.json")
 REFRESH_FILE = os.path.join(CACHE_DIR, "refresh.json")
 TOOLS_FILE = os.path.join(CACHE_DIR, "tools.json")
 PINS_FILE = os.path.join(CACHE_DIR, "pins.json")
@@ -27,13 +29,15 @@ LOCK_FILE = os.path.join(CACHE_DIR, "refresh.lock")
 UPDATE_PENDING_FILE = os.path.join(CACHE_DIR, "update-pending")
 UPDATE_DECLINED_FILE = os.path.join(STATE_DIR, "update-declined.json")
 UPDATE_LOCK_FILE = os.path.join(CACHE_DIR, "update.lock")
-# ansible/roles/claude/tasks/character.yml が書く。
+# agent-config の claude_config ロール（tasks/character.yml）が書く。
 CHARACTER_FILE = os.path.join(STATE_DIR, "claude-character.json")
-# claude ロールの select.yml と同じ読み方にする。表示とプレイブックで、選んだものの判定が食い違わないように。
+# agent-config の select.yml と同じ読み方にする。表示とプレイブックで、選んだものの判定が食い違わないように。
 CHARACTER_RECORD = re.compile(r'"character"\s*:\s*"([a-z0-9-]+)"')
 # 変えたら zsh の補完（files/_dotfiles）が名前を絞る文字種も合わせる。
 CHARACTER_NAME = re.compile(r"[a-z0-9-]+")
 DEFAULT_REPO = os.path.join(HOME, ".dotfiles")
+# Agent への指示や skill を持つリポジトリ。agents ロールの agent_config_dir と揃える。
+AGENT_CONFIG = os.path.join(HOME, ".agent-config")
 # ロールの vars と同じく、XDG_DATA_HOME が空文字のときも既定値に倒す。
 DATA_HOME = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
 # .zshrc の ZINIT_HOME と同じ規則。
@@ -43,9 +47,22 @@ GITHUB_API = "https://api.github.com"
 # native インストーラーの配布元。<チャンネル> を引くと、そのチャンネルのバージョンだけを返す。
 CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
 
-# 配置に効くのはこの 2 つの下だけ。agents/ は Agent に配るファイルの原本である。install など外側の変更で流すよう促すと、
+# 配置に効くのはこの下だけ。install など外側の変更で流すよう促すと、
 # Claude Code が ~/.claude/settings.json に書き足した設定を無駄に上書きさせる。
-DEPLOYED_PATHS = ("ansible", "agents")
+DEPLOYED_PATHS = ("ansible",)
+# agent-config のうち配置に効くもの。README やテストの変更では流すよう促さない。
+AGENT_PATHS = (
+    "ansible",
+    "agents",
+    "bin",
+    "ccstatusline.json",
+    "characters",
+    "global",
+    "hooks",
+    "rules",
+    "settings.json",
+    "skills",
+)
 DEPLOYED_SHOWN = " or ".join(f"{path}/" for path in DEPLOYED_PATHS)
 
 REFRESH_INTERVAL = 24 * 60 * 60
@@ -263,16 +280,21 @@ def label(repo):
     return "dotfiles"
 
 
-# 探し方を変えたら zsh の補完（files/_dotfiles）がキャラクター名を探す checkout も合わせる。
+def read_applied(path):
+    applied = read_json(path)
+    if applied and not (isinstance(applied.get("repo"), str) and isinstance(applied.get("commit"), str)):
+        return None
+    return applied
+
+
+# 探し方を変えたら zsh の補完（files/_dotfiles）が固定値の名前を探す checkout も合わせる。
 def locate():
     """(checkout のルート, 適用記録) を返す。
 
     適用記録は別の checkout から流したものでも返すので、記録のコミットがこの checkout にあるとは限らない。
     checkout が見つからなければ (None, None)。
     """
-    applied = read_json(APPLIED_FILE)
-    if applied and not (isinstance(applied.get("repo"), str) and isinstance(applied.get("commit"), str)):
-        applied = None
+    applied = read_applied(APPLIED_FILE)
     # install が使う場所を先に見る。適用記録を先にすると、開発用の checkout からプレイブックを流しただけで、
     # pull や bump の対象がそちらへ移る。記録は、DOTPATH を指定して入れた後に DOTPATH の無いシェルで使う。
     candidates = [os.environ["DOTPATH"]] if os.environ.get("DOTPATH") else []
@@ -293,9 +315,47 @@ def count(repo, revs, *paths):
     return int(out) if out is not None else None
 
 
-def deployed_trees(repo):
-    """HEAD の配置に効くディレクトリの tree。無いものは None になる。"""
-    return ":".join(str(git(repo, "rev-parse", f"HEAD:{path}")) for path in DEPLOYED_PATHS)
+def agent_config():
+    """agent-config の checkout のルート。無ければ None。"""
+    return git(AGENT_CONFIG, "rev-parse", "--show-toplevel") if os.path.isdir(AGENT_CONFIG) else None
+
+
+class Source:
+    """プレイブックが配置するリポジトリ。dotfiles 自身と agent-config を同じ手順で比べる。"""
+
+    def __init__(self, name, repo, paths, applied):
+        self.name, self.repo, self.paths, self.applied = name, repo, paths, applied
+        self.prefix = f"{name}: " if name != "dotfiles" else ""
+        self.remote = default_remote(repo)
+        self.base = self.remote.split("/", 1)[1] if self.remote else None
+        self.branch = git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
+        self.behind = count(repo, f"HEAD..{self.remote}", *paths) if self.remote else None
+
+    def trees(self):
+        """HEAD の配置に効くものの tree。無いものは None になる。"""
+        return ":".join(str(git(self.repo, "rev-parse", f"HEAD:{path}")) for path in self.paths)
+
+    def blocked(self):
+        """今の checkout を配置してはいけない理由。無ければ None。"""
+        if self.remote and self.branch != self.base:
+            return f"on {self.branch or 'detached HEAD'}, not {self.base}; not applying"
+        if git(self.repo, "status", "--porcelain", "--", *self.paths):
+            shown_paths = DEPLOYED_SHOWN if self.name == "dotfiles" else shown(self.repo)
+            return f"{shown_paths} has uncommitted changes; not applying"
+        return None
+
+    def unapplied(self):
+        """最後に配置したものと違うときの説明。同じなら None。"""
+        if self.applied is None:
+            return "no record of an applied commit"
+        # 配置先の中身とは比べない。Claude Code が ~/.claude/settings.json を書き換えるため、常にずれて見える。
+        commit = self.applied["commit"]
+        if git(self.repo, "cat-file", "-e", f"{commit}^{{commit}}") is None:
+            return "applied commit not in the checkout"
+        if git(self.repo, "diff", "--name-only", commit, "HEAD", "--", *self.paths) == "":
+            return None
+        commits = count(self.repo, f"{commit}..HEAD", *self.paths)
+        return f"{commits} commits not applied" if commits else "applied files differ from the checkout"
 
 
 def ansible_playbook():
@@ -364,65 +424,67 @@ def check_dotfiles():
         )
         # 流しても失敗するので、update の手順にしない。pull だけを済ませても配置はされない。
         apply_steps = []
-    remote = default_remote(repo)
-    result["remote"] = remote
-    behind = count(repo, f"HEAD..{remote}", *DEPLOYED_PATHS) if remote else None
-    if behind is None:
-        result["warnings"].append("origin's default branch is unknown; not compared with the remote")
+    dotfiles = Source("dotfiles", repo, DEPLOYED_PATHS, applied)
+    result["remote"] = dotfiles.remote
+    sources = [dotfiles]
+    agents = agent_config()
+    if agents:
+        sources.append(Source("agent-config", agents, AGENT_PATHS, read_applied(AGENT_APPLIED_FILE)))
 
-    if behind:
-        branch = git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
-        summary = f"{behind} commits behind {remote}"
-        if branch == remote.split("/", 1)[1]:
-            # 配置用の checkout にローカルのコミットがあれば、書き換えずに止める。
-            pull = f"git -C {shown(repo)} pull --ff-only origin {branch}"
-            commands = [pull, apply]
-            steps = (
-                [(pull, ["git", "-C", repo, "pull", "--ff-only", "origin", branch])] + apply_steps
-                if apply_steps
-                else []
+    for source in sources:
+        if source.behind is None:
+            result["warnings"].append(
+                f"{source.prefix}origin's default branch is unknown; not compared with the remote"
             )
+        if source.behind:
+            continue
+        # bump が途中で止まると、固定値のブランチか書き換えた固定値が残る。マージしていないものをこのマシンだけに入れない。
+        reason = source.blocked()
+        if reason:
+            result["warnings"].append(source.prefix + reason)
+            apply_steps = []
+
+    behind = [source for source in sources if source.behind]
+    if behind:
+        summaries, commands, pulls = [], [], []
+        for source in behind:
+            summary = f"{source.prefix}{source.behind} commits behind {source.remote}"
+            if source.branch == source.base:
+                # 配置用の checkout にローカルのコミットがあれば、書き換えずに止める。
+                pull = f"git -C {shown(source.repo)} pull --ff-only origin {source.branch}"
+                commands.append(pull)
+                pulls.append((pull, ["git", "-C", source.repo, "pull", "--ff-only", "origin", source.branch]))
+            else:
+                # 作業ブランチで取り込み方を決めつけると、rebase などを勧めることになるため手順は出さない。
+                summary += f" (on {source.branch or 'detached HEAD'})"
+            summaries.append(summary)
+        if len(pulls) < len(behind):
+            commands, pulls = [], []
         else:
-            # 作業ブランチで取り込み方を決めつけると、rebase などを勧めることになるため手順は出さない。
-            summary += f" (on {branch or 'detached HEAD'})"
-            commands = steps = []
+            commands.append(apply)
+        summary = ", ".join(summaries)
         result["notices"].append(
-            notice(summary, summary, commands, steps=steps, keys=[f"dotfiles:pull:{git(repo, 'rev-parse', remote)}"])
+            notice(
+                summary,
+                summary,
+                commands,
+                steps=pulls + apply_steps if pulls and apply_steps else [],
+                keys=[f"{source.name}:pull:{git(source.repo, 'rev-parse', source.remote)}" for source in behind],
+            )
         )
         return result
 
-    # bump が途中で止まると、固定値のブランチか書き換えた固定値が残る。マージしていない固定値をこのマシンだけに入れない。
-    branch = git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
-    if remote and branch != remote.split("/", 1)[1]:
-        result["warnings"].append(f"on {branch or 'detached HEAD'}, not {remote.split('/', 1)[1]}; not applying")
-        apply_steps = []
-    elif git(repo, "status", "--porcelain", "--", *DEPLOYED_PATHS):
-        result["warnings"].append(f"{DEPLOYED_SHOWN} has uncommitted changes; not applying")
-        apply_steps = []
-
-    def apply_notice(summary):
-        return notice(
-            summary,
-            summary,
-            [apply],
-            steps=apply_steps,
-            keys=[f"dotfiles:apply:{deployed_trees(repo)}"],
-        )
-
-    if applied is None:
-        result["notices"].append(apply_notice("no record of an applied commit"))
-        return result
-
-    # 配置先の中身とは比べない。Claude Code が ~/.claude/settings.json を書き換えるため、常にずれて見える。
-    commit = applied["commit"]
-    if git(repo, "cat-file", "-e", f"{commit}^{{commit}}") is None:
-        result["notices"].append(apply_notice("applied commit not in the checkout"))
-        return result
-    # agents/ が無い頃のコミットとも比べるので、tree を名指しせずに差分で見る。
-    if git(repo, "diff", "--name-only", commit, "HEAD", "--", *DEPLOYED_PATHS) != "":
-        unapplied = count(repo, f"{commit}..HEAD", *DEPLOYED_PATHS)
+    reasons = [source.prefix + reason for source in sources for reason in [source.unapplied()] if reason]
+    if not agents:
+        # プレイブックが clone に失敗すると、ほかを配置したうえで適用済みとして記録する。
+        reasons.append(f"agent-config: not cloned at {shown(AGENT_CONFIG)}")
+    if reasons:
+        summary = ", ".join(reasons)
+        trees = [f"{source.name}:apply:{source.trees()}" for source in sources]
         result["notices"].append(
-            apply_notice(f"{unapplied} commits not applied" if unapplied else "applied files differ from the checkout")
+            notice(
+                summary, summary, [apply], steps=apply_steps, keys=trees if agents else [*trees, "agent-config:clone"]
+            )
         )
         return result
 
@@ -448,6 +510,12 @@ def check_dotfiles():
 
 def fetch_dotfiles(repo):
     run(["git", "-C", repo, *GIT_FETCH, "origin"], FETCH_TIMEOUT)
+    agents = agent_config()
+    if agents:
+        try:
+            run(["git", "-C", agents, *GIT_FETCH, "origin"], FETCH_TIMEOUT)
+        except FetchError as e:
+            raise FetchError(f"agent-config: {e}")
 
 
 # ---------------------------------------------------------------- ツール
@@ -2332,10 +2400,10 @@ def run_chosen(chosen, partial, startup, style):
     return 0 if startup else 1 if failed else 0
 
 
-def character_names(repo):
+def character_names():
     """選べるキャラクター。select.yml と同じく、記録から読める文字種の名前に限る。"""
     try:
-        files = os.listdir(os.path.join(repo, "agents", "characters"))
+        files = os.listdir(os.path.join(AGENT_CONFIG, "characters"))
     except OSError:
         return []
     return sorted(f[:-3] for f in files if f.endswith(".md") and CHARACTER_NAME.fullmatch(f[:-3]))
@@ -2351,19 +2419,18 @@ def chosen_character():
 
 
 def run_character_show(style):
-    repo, _ = locate()
-    names = character_names(repo) if repo else []
+    names = character_names()
     chosen = chosen_character()
-    color = "warn" if chosen is None or (repo and chosen not in names) else "section"
+    color = "warn" if chosen is None or (names and chosen not in names) else "section"
     if chosen is None:
         current = "not chosen yet (asked on the next playbook run)"
-    elif repo and chosen not in names:
+    elif names and chosen not in names:
         current = f"{chosen} (file missing; asked again on the next playbook run)"
     else:
         current = chosen
     say(style, f"current: {current}", color, "character", "current", [current])
-    if repo is None:
-        unknown = "unknown (checkout not found; put it at $DOTPATH or ~/.dotfiles)"
+    if not names:
+        unknown = f"unknown (agent-config not found at {shown(AGENT_CONFIG)}; run the playbook)"
         say(style, f"available: {unknown}", "warn", "warn", "available", [unknown])
         return 2
     say(style, f"available: {', '.join(names)}", "info", "info", "available", names)
@@ -2378,7 +2445,7 @@ def run_character_set(name, style):
         return 2
     if not name and not sys.stdin.isatty():
         # 端末が無いと ansible の pause は聞かずに今のものを選び、まだ選んでいなければ既定を選んだことになる。
-        print(f"run in a terminal or pass a name ({', '.join(character_names(repo))})", file=sys.stderr)
+        print(f"run in a terminal or pass a name ({', '.join(character_names())})", file=sys.stderr)
         return 2
     playbook_bin = ansible_playbook()
     problem = "not found" if playbook_bin is None else interpreter_problem(playbook_bin)
@@ -2713,6 +2780,17 @@ def bump_apply(repo, remote, style):
     require_base(repo, remote, "apply ")
     if git(repo, "diff", "--name-only", "HEAD", "--", *DEPLOYED_PATHS):
         raise BumpError(f"{DEPLOYED_SHOWN} has uncommitted changes; merge them through a PR first")
+    agents = agent_config()
+    if agents:
+        # プレイブックは agent-config を pull しないので、dotfiles と同じ条件でここで取り込む。
+        step(["git", "fetch", "origin"], agents, style)
+        agents_remote = default_remote(agents)
+        if agents_remote is None:
+            raise BumpError("agent-config: origin's default branch is unknown")
+        sync_base(agents, agents_remote, style)
+        require_base(agents, agents_remote, "apply (agent-config) ")
+        if git(agents, "status", "--porcelain", "--", *AGENT_PATHS):
+            raise BumpError(f"{shown(agents)} has uncommitted changes; merge them through a PR first")
     playbook_bin = ansible_playbook()
     problem = "not found" if playbook_bin is None else interpreter_problem(playbook_bin)
     if problem:
@@ -2908,7 +2986,7 @@ def main():
         help="Switch the character (asks without a name; Enter keeps it). Takes effect in new sessions",
         parents=[style_option],
     )
-    character_set.add_argument("name", nargs="?", help="<name> in agents/characters/<name>.md")
+    character_set.add_argument("name", nargs="?", help="<name> in characters/<name>.md of agent-config")
     args = parser.parse_args()
     style = resolve_style(getattr(args, "style", None))
 

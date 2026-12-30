@@ -1,0 +1,13 @@
+---
+# Agent への指示・skill・フック・設定と、その配置処理を持つリポジトリ。
+agent_config_repo: https://github.com/april418/agent-config.git
+# dotfiles コマンドの AGENT_CONFIG と、zsh の補完（_dotfiles）も同じ場所を見る。
+# ~/.claude/skills のリンクが指すので、動かしたらプレイブックを流し直す。
+agent_config_dir: "{{ ansible_facts['env'].HOME }}/.agent-config"
+# dotfiles コマンドの AGENT_APPLIED_FILE と同じ場所。XDG_STATE_HOME が空文字のときも既定値に倒す。
+agent_config_applied_file: "{{ ansible_facts['env'].XDG_STATE_HOME | default(ansible_facts['env'].HOME + '/.local/state', true) }}/dotfiles/agent-config-applied.json"
+
+# agent-config に渡す。ほかの固定値と同じく dotfiles check と bump で扱うので、ここで持つ。
+# マーケットプレイスの github source は ref（ブランチかタグ）でしか固定できず、SHA を書けないのでタグで固定する。
+# dotfiles: tags https://github.com/nanaism/yomiyasu
+claude_yomiyasu_version: "v3.5.1"

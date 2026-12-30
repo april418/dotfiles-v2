@@ -97,10 +97,11 @@
     # 入力を pre_tasks にまとめ、ロールの途中で待たないようにする。
     - name: Select Claude Code character
       ansible.builtin.include_role:
-        name: claude
+        name: agents
         tasks_from: select
 
   roles:
+    - agents
     - antigravity
     - awscli
     - bash
@@ -129,6 +130,11 @@
     - name: Record applied dotfiles commit
       ansible.builtin.include_role:
         name: dotfiles
+        tasks_from: record
+
+    - name: Record applied agent-config commit
+      ansible.builtin.include_role:
+        name: agents
         tasks_from: record
 
     - name: Remove dotfiles-check

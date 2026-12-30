@@ -1,0 +1,8 @@
+---
+# プレイブックの pre_tasks が流し、キャラクターを先に聞く。
+- name: Fetch agent-config
+  ansible.builtin.include_tasks: fetch.yml
+
+- name: Select the character
+  ansible.builtin.include_tasks: "{{ agent_config_dir }}/ansible/select.yml"
+  when: agent_config_stat.stat.exists

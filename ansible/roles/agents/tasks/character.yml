@@ -1,0 +1,13 @@
+---
+# ansible/character.yml（dotfiles character set）が流す。
+- name: Fetch agent-config
+  ansible.builtin.include_tasks: fetch.yml
+
+- name: Check agent-config
+  ansible.builtin.assert:
+    that: agent_config_stat.stat.exists
+    fail_msg: "{{ agent_config_dir }} is not available"
+    quiet: true
+
+- name: Change the character
+  ansible.builtin.include_tasks: "{{ agent_config_dir }}/ansible/character.yml"
