@@ -13,3 +13,8 @@
   `agent_config_dir` と `claude_yomiyasu_version` を渡す。渡す変数を変えるときは agent-config の README も直す
 - `dotfiles` コマンドは、`ansible/` と agent-config の両方の遅れと未適用を見る。agent-config のうち何を見るかは
   `ansible/roles/dotfiles/files/dotfiles` の `AGENT_PATHS` にあり、agent-config の最上位の構成と揃える
+
+## この指示の置き場所
+
+このリポジトリ向けの指示は、この `AGENTS.md` に書く。`CLAUDE.md` はこれを取り込む 1 行だけにする。Codex や
+Antigravity CLI は `CLAUDE.md` を読まないので、そちらに書くと Claude Code にしか届かない。
