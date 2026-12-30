@@ -13,7 +13,7 @@
 
 - name: Copy character
   ansible.builtin.copy:
-    src: characters/{{ claude_character_selected }}.md
+    src: "{{ claude_agents_dir }}/characters/{{ claude_character_selected }}.md"
     # Claude Code は ~/.claude/rules/ の .md をすべてのセッションで読み込む。
     # 置き場所を変えると、エラーも出ずにキャラクターが読まれなくなる。
     dest: "{{ ansible_facts['env'].HOME }}/.claude/rules/character.md"

@@ -60,8 +60,8 @@ class CheckoutTest(unittest.TestCase):
     def git(self, cwd, *args):
         return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
 
-    def commit(self, repo, text):
-        path = repo / "ansible" / "file"
+    def commit(self, repo, text, directory="ansible"):
+        path = repo / directory / "file"
         path.parent.mkdir(exist_ok=True)
         path.write_text(text, encoding="utf-8")
         self.git(repo, "add", "-A")
@@ -124,6 +124,21 @@ class CheckoutTest(unittest.TestCase):
         self.clone(self.home / ".dotfiles")
         self.record(self.clone(self.root / "dev"), old)
         self.assertEqual(self.summaries(), ["1 commits not applied"])
+
+    def test_change_only_in_agents_is_reported(self):
+        # 最初のコミットには agents/ が無い。
+        old = self.git(self.origin, "rev-parse", "HEAD")
+        self.commit(self.origin, "two", "agents")
+        self.clone(self.home / ".dotfiles")
+        self.record(self.clone(self.root / "dev"), old)
+        self.assertEqual(self.summaries(), ["1 commits not applied"])
+
+    def test_change_outside_the_deployed_paths_is_not_reported(self):
+        old = self.git(self.origin, "rev-parse", "HEAD")
+        self.commit(self.origin, "two", "docs")
+        self.clone(self.home / ".dotfiles")
+        self.record(self.clone(self.root / "dev"), old)
+        self.assertEqual(self.summaries(), [])
 
     def test_commit_only_in_another_checkout_is_reported(self):
         self.clone(self.home / ".dotfiles")

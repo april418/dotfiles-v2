@@ -23,9 +23,9 @@
   Codex で信頼するまで動かない。判断ログの自動復元を仮定しない。
 - `evacuate` が無い環境では削除を別コマンドで代行せず、復元可能な退避方法を先に決める。
 
-{{ lookup('ansible.builtin.file', role_path + '/../claude/files/AGENTS.md') }}
+{{ lookup('ansible.builtin.file', codex_agents_dir + '/AGENTS.md') }}
 
-{% for rule in query('ansible.builtin.fileglob', role_path + '/../claude/files/rules/*.md') | sort %}
+{% for rule in query('ansible.builtin.fileglob', codex_agents_dir + '/rules/*.md') | sort %}
 ---
 
 <!-- 共通ルール: {{ rule | basename }} -->
@@ -37,4 +37,4 @@
 
 <!-- 選択したキャラクター: {{ claude_character_selected }}（character.md） -->
 
-{{ lookup('ansible.builtin.file', role_path + '/../claude/files/characters/' + claude_character_selected + '.md') }}
+{{ lookup('ansible.builtin.file', codex_agents_dir + '/characters/' + claude_character_selected + '.md') }}

@@ -43,9 +43,10 @@ GITHUB_API = "https://api.github.com"
 # native インストーラーの配布元。<チャンネル> を引くと、そのチャンネルのバージョンだけを返す。
 CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
 
-# 配置に効くのはこの下だけ。install など外側の変更で流すよう促すと、
+# 配置に効くのはこの 2 つの下だけ。agents/ は Agent に配るファイルの原本である。install など外側の変更で流すよう促すと、
 # Claude Code が ~/.claude/settings.json に書き足した設定を無駄に上書きさせる。
-DEPLOYED_PATH = "ansible"
+DEPLOYED_PATHS = ("ansible", "agents")
+DEPLOYED_SHOWN = " or ".join(f"{path}/" for path in DEPLOYED_PATHS)
 
 REFRESH_INTERVAL = 24 * 60 * 60
 # 失敗したら早めに再試行する。24 時間待つと、オフラインで起動した日はその日の分を丸ごと取りこぼす。
@@ -292,6 +293,11 @@ def count(repo, revs, *paths):
     return int(out) if out is not None else None
 
 
+def deployed_trees(repo):
+    """HEAD の配置に効くディレクトリの tree。無いものは None になる。"""
+    return ":".join(str(git(repo, "rev-parse", f"HEAD:{path}")) for path in DEPLOYED_PATHS)
+
+
 def ansible_playbook():
     """プレイブックを流す ansible-playbook。install と同じく ~/.local/bin のものを先に使う。"""
     path = os.path.join(HOME, ".local", "bin", "ansible-playbook")
@@ -360,7 +366,7 @@ def check_dotfiles():
         apply_steps = []
     remote = default_remote(repo)
     result["remote"] = remote
-    behind = count(repo, f"HEAD..{remote}", DEPLOYED_PATH) if remote else None
+    behind = count(repo, f"HEAD..{remote}", *DEPLOYED_PATHS) if remote else None
     if behind is None:
         result["warnings"].append("origin's default branch is unknown; not compared with the remote")
 
@@ -390,8 +396,8 @@ def check_dotfiles():
     if remote and branch != remote.split("/", 1)[1]:
         result["warnings"].append(f"on {branch or 'detached HEAD'}, not {remote.split('/', 1)[1]}; not applying")
         apply_steps = []
-    elif git(repo, "status", "--porcelain", "--", DEPLOYED_PATH):
-        result["warnings"].append(f"{DEPLOYED_PATH}/ has uncommitted changes; not applying")
+    elif git(repo, "status", "--porcelain", "--", *DEPLOYED_PATHS):
+        result["warnings"].append(f"{DEPLOYED_SHOWN} has uncommitted changes; not applying")
         apply_steps = []
 
     def apply_notice(summary):
@@ -400,7 +406,7 @@ def check_dotfiles():
             summary,
             [apply],
             steps=apply_steps,
-            keys=[f"dotfiles:apply:{git(repo, 'rev-parse', f'HEAD:{DEPLOYED_PATH}')}"],
+            keys=[f"dotfiles:apply:{deployed_trees(repo)}"],
         )
 
     if applied is None:
@@ -412,9 +418,9 @@ def check_dotfiles():
     if git(repo, "cat-file", "-e", f"{commit}^{{commit}}") is None:
         result["notices"].append(apply_notice("applied commit not in the checkout"))
         return result
-    trees = git(repo, "rev-parse", f"{commit}:{DEPLOYED_PATH}", f"HEAD:{DEPLOYED_PATH}")
-    if trees is None or len(set(trees.split())) > 1:
-        unapplied = count(repo, f"{commit}..HEAD", DEPLOYED_PATH)
+    # agents/ が無い頃のコミットとも比べるので、tree を名指しせずに差分で見る。
+    if git(repo, "diff", "--name-only", commit, "HEAD", "--", *DEPLOYED_PATHS) != "":
+        unapplied = count(repo, f"{commit}..HEAD", *DEPLOYED_PATHS)
         result["notices"].append(
             apply_notice(f"{unapplied} commits not applied" if unapplied else "applied files differ from the checkout")
         )
@@ -1207,7 +1213,7 @@ class TagPin(Pin):
 
 def find_pins(repo):
     files = []
-    for root, dirs, names in os.walk(os.path.join(repo, DEPLOYED_PATH)):
+    for root, dirs, names in os.walk(os.path.join(repo, "ansible")):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         files += [os.path.join(root, n) for n in names if n.endswith((".yml", ".yaml"))]
 
@@ -1256,7 +1262,7 @@ def check_pins(repo, remote=None):
     if repo is None:
         section["note"] = "checkout not found"
         return section
-    if remote and count(repo, f"HEAD..{remote}", DEPLOYED_PATH):
+    if remote and count(repo, f"HEAD..{remote}", *DEPLOYED_PATHS):
         # 古いファイルを見て直すよう勧めると、上流で直した変更とぶつかる。
         section["note"] = "checkout is behind origin; pull first"
         return section
@@ -2329,7 +2335,7 @@ def run_chosen(chosen, partial, startup, style):
 def character_names(repo):
     """選べるキャラクター。select.yml と同じく、記録から読める文字種の名前に限る。"""
     try:
-        files = os.listdir(os.path.join(repo, "ansible", "roles", "claude", "files", "characters"))
+        files = os.listdir(os.path.join(repo, "agents", "characters"))
     except OSError:
         return []
     return sorted(f[:-3] for f in files if f.endswith(".md") and CHARACTER_NAME.fullmatch(f[:-3]))
@@ -2705,8 +2711,8 @@ def bump_apply(repo, remote, style):
     # 遅れているので、先に取り込む。
     sync_base(repo, remote, style)
     require_base(repo, remote, "apply ")
-    if git(repo, "diff", "--name-only", "HEAD", "--", DEPLOYED_PATH):
-        raise BumpError(f"{DEPLOYED_PATH}/ has uncommitted changes; merge them through a PR first")
+    if git(repo, "diff", "--name-only", "HEAD", "--", *DEPLOYED_PATHS):
+        raise BumpError(f"{DEPLOYED_SHOWN} has uncommitted changes; merge them through a PR first")
     playbook_bin = ansible_playbook()
     problem = "not found" if playbook_bin is None else interpreter_problem(playbook_bin)
     if problem:
@@ -2740,8 +2746,8 @@ def run_after_apply(style):
             raise BumpError("origin's default branch is unknown")
         if branch != remote.split("/", 1)[1]:
             raise BumpError(f"on {branch or 'detached HEAD'}, not {remote.split('/', 1)[1]}")
-        if git(repo, "status", "--porcelain", "--", DEPLOYED_PATH):
-            raise BumpError(f"{DEPLOYED_PATH}/ has uncommitted changes")
+        if git(repo, "status", "--porcelain", "--", *DEPLOYED_PATHS):
+            raise BumpError(f"{DEPLOYED_SHOWN} has uncommitted changes")
         after_apply(repo, style)
     except BumpError as e:
         print(f"dotfiles after-apply: {e}", file=sys.stderr)
@@ -2778,7 +2784,7 @@ def run_bump(names, steps, merge, dry_run, style):
             # 書き換えた後に流せないと分かるより、先に止まるほうが手戻りが無い。
             pr_preflight(repo, remote, style)
         if "write" in steps:
-            if count(repo, f"HEAD..{remote}", DEPLOYED_PATH):
+            if count(repo, f"HEAD..{remote}", *DEPLOYED_PATHS):
                 raise BumpError(f"checkout is behind {remote}; pull first to avoid conflicts with upstream bumps")
             changes, failures = bump_write(repo, names, dry_run, style)
             if dry_run or steps == {"write"}:
@@ -2902,7 +2908,7 @@ def main():
         help="Switch the character (asks without a name; Enter keeps it). Takes effect in new sessions",
         parents=[style_option],
     )
-    character_set.add_argument("name", nargs="?", help="<name> in ansible/roles/claude/files/characters/<name>.md")
+    character_set.add_argument("name", nargs="?", help="<name> in agents/characters/<name>.md")
     args = parser.parse_args()
     style = resolve_style(getattr(args, "style", None))
 

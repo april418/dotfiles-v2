@@ -6,11 +6,13 @@ import re
 import unittest
 from pathlib import Path
 
-ROLES = Path(__file__).resolve().parent.parent / "ansible/roles"
+ROOT = Path(__file__).resolve().parent.parent
+ROLES = ROOT / "ansible/roles"
+AGENTS_DIR = ROOT / "agents"
 TEMPLATES = ROLES / "antigravity/templates"
 VARS = (ROLES / "antigravity/vars/main.yml").read_text(encoding="utf-8")
-AGENTS = (ROLES / "claude/files/AGENTS.md").read_text(encoding="utf-8")
-CHARACTERS = sorted(path.stem for path in (ROLES / "claude/files/characters").glob("*.md"))
+AGENTS = (AGENTS_DIR / "AGENTS.md").read_text(encoding="utf-8")
+CHARACTERS = sorted(path.stem for path in (AGENTS_DIR / "characters").glob("*.md"))
 # https://antigravity.google/docs/rules の「Size limits and token budgets」
 RULES_BUDGET_TOKENS = 20000
 # agy が会話の記録に残す Rules のトークン数は、バイト数の 3 分の 1 だった（1.5.27 で実測）。
@@ -52,9 +54,13 @@ def evaluate(name, character):
     """vars の式を、使っている lookup とフィルタだけを Python で置き換えて評価する。"""
     source, *filters = find(rf'^{name}: "\{{\{{ (.+) \}}\}}"$').split(" | ")
     if source.startswith("lookup("):
-        terms = re.fullmatch(r"lookup\('ansible\.builtin\.file', role_path \+ (.+)\)", source).group(1).split(" + ")
+        terms = (
+            re.fullmatch(r"lookup\('ansible\.builtin\.file', antigravity_agents_dir \+ (.+)\)", source)
+            .group(1)
+            .split(" + ")
+        )
         path = "".join(character if term == "claude_character_selected" else term.strip("'") for term in terms)
-        text = Path(f"{ROLES / 'antigravity'}{path}").read_text(encoding="utf-8").rstrip()
+        text = Path(f"{AGENTS_DIR}{path}").read_text(encoding="utf-8").rstrip()
     else:
         text = evaluate(source, character)
     for call in filters:
@@ -105,7 +111,7 @@ class AntigravityInstructionsTest(unittest.TestCase):
         self.assertEqual(cells(evaluate("antigravity_character_common", CHARACTERS[0])), cells(section))
         for character in CHARACTERS:
             with self.subTest(character=character):
-                original = (ROLES / f"claude/files/characters/{character}.md").read_text(encoding="utf-8")
+                original = (AGENTS_DIR / f"characters/{character}.md").read_text(encoding="utf-8")
                 self.assertEqual(cells(evaluate("antigravity_character", character)), cells(original))
 
     def test_rules_are_where_antigravity_reads_them(self):

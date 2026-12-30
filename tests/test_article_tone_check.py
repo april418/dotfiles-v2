@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "ansible/roles/claude/files/skills/article-tone/scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "agents/skills/article-tone/scripts"
 
 
 def load_check():

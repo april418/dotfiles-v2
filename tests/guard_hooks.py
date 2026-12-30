@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HOOKS = Path(__file__).resolve().parents[1] / "ansible/roles/claude/files/hooks"
+HOOKS = Path(__file__).resolve().parents[1] / "agents/hooks"
 
 
 class GuardTest(unittest.TestCase):

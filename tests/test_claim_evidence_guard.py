@@ -13,7 +13,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-FILES = Path(__file__).resolve().parents[1] / "ansible/roles/claude/files"
+FILES = Path(__file__).resolve().parents[1] / "agents"
 HOOK_PY = FILES / "hooks/claim-evidence-guard.py"
 # 何も調べないうちに「確かめました」と書き出し、後ろで打ち消す文。
 FALSE_REPORT = (

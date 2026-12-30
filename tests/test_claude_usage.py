@@ -16,7 +16,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-USAGE_PY = Path(__file__).resolve().parents[1] / "ansible/roles/claude/files/skills/token-usage/scripts/usage.py"
+USAGE_PY = Path(__file__).resolve().parents[1] / "agents/skills/token-usage/scripts/usage.py"
 
 
 def load_usage():

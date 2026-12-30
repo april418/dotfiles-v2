@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """メインの会話（subagent を除く）の応答本文の言語の崩れを見つけ、直させる一文を additionalContext で差し込む。
 
-見る崩れは 2 つある（グローバル指示の「言語」は files/AGENTS.md）。
+見る崩れは 2 つある（グローバル指示の「言語」は agents/AGENTS.md）。
 
 - 英語にずれた text。長い会話では、英語で返るツールの結果に続けて応答本文が英語になる
 - 英語の術語を漢字に置き換えた造語（version を「版」と書くなど）。yomiyasu プラグインの lint で拾う。

@@ -2,7 +2,7 @@
 # 一覧に claude ロールが登録しない名前があるときなど。止めると後のロールと適用の記録まで飛ぶ。
 - name: Debug shared hook is not registered for Claude Code
   ansible.builtin.debug:
-    msg: "{{ item }} is not in the hooks of the claude role files/settings.json; not registered in Codex. Align codex_shared_hooks with the claude role hooks"
+    msg: "{{ item }} is not in the hooks of agents/settings.json; not registered in Codex. Align codex_shared_hooks with the claude role hooks"
   loop: "{{ codex_shared_hooks | difference(codex_claude_hook_names) }}"
 
 # codex_home は instructions.yml が先に作る。
