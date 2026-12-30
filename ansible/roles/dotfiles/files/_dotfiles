@@ -23,7 +23,7 @@ _dotfiles_characters() {
   local expl REPLY
   local -a names
   if _dotfiles_checkout; then
-    names=($REPLY/ansible/roles/claude/files/characters/*.md(N:t:r))
+    names=($REPLY/agents/characters/*.md(N:t:r))
     # dotfiles コマンドの CHARACTER_NAME と同じく、記録から読める文字種の名前に限る。
     names=(${(M)names:#[a-z0-9-]##})
   fi

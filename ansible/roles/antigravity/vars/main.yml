@@ -1,4 +1,6 @@
 ---
+# Agent に配るファイルの原本。リポジトリの最上位の agents/ を指す。role_path は流しているロールなので、3 つのロールで同じ式になる。
+antigravity_agents_dir: "{{ role_path }}/../../../agents"
 # dotfiles: tags https://github.com/google-antigravity/antigravity-cli
 antigravity_version: "1.6.0"
 # XDG_DATA_HOME が空文字のときも既定値に倒す。
@@ -21,14 +23,14 @@ antigravity_instructions_max_bytes: 24000
 antigravity_instruction_files:
   - src: GEMINI.md.j2
     dest: "{{ antigravity_instructions_dir }}/GEMINI.md"
-    shorten: ansible/roles/claude/files/AGENTS.md (or add a section to antigravity_excluded_sections)
+    shorten: agents/AGENTS.md (or add a section to antigravity_excluded_sections)
   - src: character-common.md.j2
     dest: "{{ antigravity_instructions_dir }}/config/rules/character-common.md"
-    shorten: the {{ antigravity_character_section }} section of ansible/roles/claude/files/AGENTS.md
+    shorten: the {{ antigravity_character_section }} section of agents/AGENTS.md
   - src: character.md.j2
     dest: "{{ antigravity_instructions_dir }}/config/rules/character.md"
-    shorten: ansible/roles/claude/files/characters/{{ claude_character_selected }}.md
-# claude ロールの files/AGENTS.md のうち、character-common.md に分ける節の見出し。
+    shorten: agents/characters/{{ claude_character_selected }}.md
+# agents/AGENTS.md のうち、character-common.md に分ける節の見出し。
 antigravity_character_section: キャラクター
 # 同じく、agy に渡さない節の見出し。Claude Code の機能を前提にした手順を外す。
 antigravity_excluded_sections:
@@ -40,7 +42,7 @@ antigravity_character_section_pattern: '(?ms)^## {{ antigravity_character_sectio
 # 表の桁揃えの空白と罫線。意味を持たないのに、キャラクターのファイルを上限より大きくするので詰める。
 antigravity_table_space_pattern: ' {2,}(?=\|)'
 antigravity_table_rule_pattern: '(?<=\| )-{4,}(?= *\|)'
-antigravity_agents: "{{ lookup('ansible.builtin.file', role_path + '/../claude/files/AGENTS.md') }}"
+antigravity_agents: "{{ lookup('ansible.builtin.file', antigravity_agents_dir + '/AGENTS.md') }}"
 antigravity_shared_instructions: "{{ antigravity_agents | regex_replace(antigravity_excluded_sections_pattern, '') }}"
 antigravity_character_common: "{{ antigravity_agents | regex_search(antigravity_character_section_pattern) | regex_replace(antigravity_table_rule_pattern, '---') | regex_replace(antigravity_table_space_pattern, ' ') | trim }}"
-antigravity_character: "{{ lookup('ansible.builtin.file', role_path + '/../claude/files/characters/' + claude_character_selected + '.md') | regex_replace(antigravity_table_rule_pattern, '---') | regex_replace(antigravity_table_space_pattern, ' ') }}"
+antigravity_character: "{{ lookup('ansible.builtin.file', antigravity_agents_dir + '/characters/' + claude_character_selected + '.md') | regex_replace(antigravity_table_rule_pattern, '---') | regex_replace(antigravity_table_space_pattern, ' ') }}"

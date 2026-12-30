@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-HOOK_PY = Path(__file__).resolve().parents[1] / "ansible/roles/claude/files/hooks/reply-language-guard.py"
+HOOK_PY = Path(__file__).resolve().parents[1] / "agents/hooks/reply-language-guard.py"
 
 
 def load_hook():

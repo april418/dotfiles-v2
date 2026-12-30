@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HOOKS = Path(__file__).resolve().parents[1] / "ansible/roles/claude/files/hooks"
+HOOKS = Path(__file__).resolve().parents[1] / "agents/hooks"
 CALL = (
     "<command-message>orchestrate</command-message>\n<command-name>/orchestrate</command-name>\n"
     "<command-args>作業を続けて</command-args>"

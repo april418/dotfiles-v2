@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HOOKS = Path(__file__).resolve().parents[1] / "ansible/roles/claude/files/hooks"
+HOOKS = Path(__file__).resolve().parents[1] / "agents/hooks"
 CWD = "/home/test/Repositories/example"
 # reload-claude-md.sh の上限。ハーネスの 10,000 文字に余裕を取った値。
 LIMIT = 9_000

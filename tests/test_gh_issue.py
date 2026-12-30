@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ISSUES_PY = Path(__file__).resolve().parents[1] / "ansible/roles/claude/files/skills/gh-issue/scripts/issues.py"
+ISSUES_PY = Path(__file__).resolve().parents[1] / "agents/skills/gh-issue/scripts/issues.py"
 WORK = "o/work"
 TRACKER = "o/tracker"
 # SKILL.md の「着手する」「優先度と難易度」にあるラベルを、issues.py の定数に頼らずに並べる。

@@ -11,7 +11,7 @@
   ansible.builtin.set_fact:
     # 記録を読む正規表現と同じ文字種に限る。外れた名前は記録に残しても次に読めない。
     claude_character_names: >-
-      {{ query('ansible.builtin.fileglob', 'characters/*.md')
+      {{ query('ansible.builtin.fileglob', claude_agents_dir + '/characters/*.md')
          | map('basename') | map('regex_replace', '\.md$', '')
          | select('match', '^[a-z0-9-]+$') | sort }}
     # from_json は壊れた記録でプレイブックを止めるので、正規表現で拾う。files/dotfiles も同じ読み方をする。

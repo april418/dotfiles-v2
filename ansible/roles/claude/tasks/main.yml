@@ -30,7 +30,7 @@
 
 - name: Copy AGENTS.md as CLAUDE.md
   ansible.builtin.copy:
-    src: files/AGENTS.md
+    src: "{{ claude_agents_dir }}/AGENTS.md"
     # Claude Code がユーザー全体の指示として読むのは ~/.claude/CLAUDE.md だけで、
     # AGENTS.md はプロジェクト単位でしか読まない。~/.claude/AGENTS.md に置くと
     # CLAUDE.md のあるリポジトリでは読まれない。
@@ -42,8 +42,8 @@
 
 - name: Copy rules
   ansible.builtin.copy:
-    # character.md は上のタスクが書くので、files/rules/ には同じ名前を置かない。
-    src: files/rules/
+    # character.md は上のタスクが書くので、agents/rules/ には同じ名前を置かない。
+    src: "{{ claude_agents_dir }}/rules/"
     dest: "{{ ansible_facts['env'].HOME }}/.claude/rules/"
     mode: "0644"
 
@@ -97,7 +97,7 @@
     claude_settings_merged: >-
       {{ (claude_settings_current.content | default('') | b64decode | trim or '{}')
          | from_json
-         | combine(lookup('ansible.builtin.file', 'settings.json') | from_json, claude_plugin_settings,
+         | combine(lookup('ansible.builtin.file', claude_agents_dir + '/settings.json') | from_json, claude_plugin_settings,
                    recursive=True, list_merge='replace') }}
 
 - name: Ensure ccstatusline config directory exists
@@ -108,13 +108,13 @@
 
 - name: Copy ccstatusline settings
   ansible.builtin.copy:
-    src: files/ccstatusline.json
+    src: "{{ claude_agents_dir }}/ccstatusline.json"
     dest: "{{ ansible_facts['env'].HOME }}/.config/ccstatusline/settings.json"
     mode: "0644"
 
 - name: Copy hooks
   ansible.builtin.copy:
-    src: files/hooks/
+    src: "{{ claude_agents_dir }}/hooks/"
     dest: "{{ ansible_facts['env'].HOME }}/.claude/hooks/"
     # フックは Claude Code から直接実行されるため実行権限が要る。
     # 0644 だと起動できず、しかもフックが動かないことに気づけない。
@@ -128,20 +128,20 @@
 
 - name: Copy evacuate
   ansible.builtin.copy:
-    src: files/bin/evacuate
+    src: "{{ claude_agents_dir }}/bin/evacuate"
     # 権限設定の Bash(evacuate:*) はコマンド名で当たるので、PATH にある ~/.local/bin に置く。
     dest: "{{ ansible_facts['env'].HOME }}/.local/bin/evacuate"
     mode: "0755"
 
 - name: Copy skills
   ansible.builtin.copy:
-    src: files/skills/
+    src: "{{ claude_agents_dir }}/skills/"
     dest: "{{ ansible_facts['env'].HOME }}/.claude/skills/"
     mode: "0644"
 
 - name: Copy agents
   ansible.builtin.copy:
-    src: files/agents/
+    src: "{{ claude_agents_dir }}/agents/"
     dest: "{{ ansible_facts['env'].HOME }}/.claude/agents/"
     mode: "0644"
 

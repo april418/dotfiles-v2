@@ -34,7 +34,7 @@ dotfiles bump --steps apply        # PR をマージした後に、ほかのマ�
 
 `pr` と `apply` は master の上でだけ流れ、master が origin/master より遅れていれば `git pull --ff-only` で取り込んでから
 流す。origin/master に無いコミットが master にあるときは止まる。`pr` は、固定値の行のほかに変更があるときと、固定値を
-上げる PR がまだ開いているときも止まる。マージしていない固定値をこのマシンだけに入れないよう、`apply` は `ansible/` に
+上げる PR がまだ開いているときも止まる。マージしていない固定値をこのマシンだけに入れないよう、`apply` は `ansible/` か `agents/` に
 コミットしていない変更があると止まる。同じ理由で、`write` や `pr` の後に続けて `apply` を流すには、`pr` と `--merge` が
 要る。上げるものが無いときも `apply` は流す。
 
@@ -44,11 +44,11 @@ dotfiles bump --steps apply        # PR をマージした後に、ほかのマ�
 
 続くグループは、前のグループで済んでいれば流さない（bump はマージの後にプレイブックも流す）。`p` が失敗か中断で
 終わったら、その回の dotfiles の適用は流さない。bump は固定値のブランチや書き換えた固定値を残して止まりうるためで、
-同じ理由で、checkout が master 以外にあるときと `ansible/` にコミットしていない変更があるときは、update は適用を出さない。
+同じ理由で、checkout が master 以外にあるときと `ansible/` か `agents/` にコミットしていない変更があるときは、update は適用を出さない。
 
 ## Agent ごとに配るもの
 
-Claude Code・Codex・Antigravity CLI（`agy`）への指示は、`ansible/roles/claude/files/` の同じファイルから作る。
+Claude Code・Codex・Antigravity CLI（`agy`）への指示は、`agents/` の同じファイルから作る。
 このファイルを直してプレイブックを流すと、3 つの Agent への指示がまとめて更新される。
 
 Claude Code にはすべてを配る。Codex と `agy` には Claude Code の機能が無いと使えないものを除いて配る。
@@ -98,9 +98,9 @@ Claude Code にはすべてを配る。Codex と `agy` には Claude Code の機
 `CODEX_HOME` が設定されていれば、そのディレクトリに配置する。
 次の原本を連結し、Codex 向けの環境差の説明を添えて生成する。
 
-- `ansible/roles/claude/files/AGENTS.md`
-- `ansible/roles/claude/files/rules/*.md`（ファイル名順）
-- `ansible/roles/claude/files/characters/<選択した名前>.md`
+- `agents/AGENTS.md`
+- `agents/rules/*.md`（ファイル名順）
+- `agents/characters/<選択した名前>.md`
 
 原本は分割したまま管理できる。生成したファイルには規則の本文が入るため、
 Codex が参照先を開くかどうかに依存しない。rules の削除やキャラクターの変更も再生成時に反映する。
@@ -151,7 +151,7 @@ Claude Code の skill を足したり改名したり消したりしたら、Code
 別の場所へのリンクと壊れたリンクは、流すたびに張り替える。リンク元の無い skill は、置かずに知らせる。
 
 同じロールで、Claude Code の hook のうち `codex_shared_hooks`（`ansible/roles/codex/vars/main.yml`）に挙げたものを
-`~/.codex/hooks.json`（`CODEX_HOME` があればその下）に登録する。登録は `ansible/roles/claude/files/settings.json` の `hooks` から作り、
+`~/.codex/hooks.json`（`CODEX_HOME` があればその下）に登録する。登録は `agents/settings.json` の `hooks` から作り、
 コマンドは `claude` ロールが置いた `~/.claude/hooks/` のスクリプトをそのまま指すので、スクリプトの更新は Codex にも届く。
 Codex はシェルのツールを `Bash` という名前で hook に渡すので、matcher も Claude Code と同じものが当たる。
 `reply-language-guard.py` と `claim-evidence-guard.py` は Claude Code の会話記録の形を読むので入れていない。`orchestrate-slots-guard.py` と
@@ -168,7 +168,7 @@ Codex はフックの `additionalContext` が上限を超えると、全文を�
 これでフックが返す最大 9,000 文字が収まる。フックは状態ファイルの `## 決まった前提` 節を先に載せ、残りの枠に
 ほかの本文の新しい側を載せる。収まらない分は省き、省いたことと、元のファイルを読むことをモデルに伝える。
 
-同じロールで、`ansible/roles/claude/files/agents/*.md` を Codex の subagent（`~/.codex/agents/<名前>.toml`）にする。
+同じロールで、`agents/agents/*.md` を Codex の subagent（`~/.codex/agents/<名前>.toml`）にする。
 frontmatter の `name` と `description`、本文を写し、`tools` と `model` は写さないので、ツールと権限は呼び出したセッションのものになる。
 `researcher` の説明にある「ファイルの書き換えとコマンドの実行はできない」は、Codex では成り立たない。
 `explore.md` は Claude Code の組み込みの Explore を Haiku で動かすための上書きで、Codex では役目が無いので
@@ -213,7 +213,7 @@ Codex / ChatGPT デスクトップの Settings → Import にある Claude Code 
 
 ## Claude Code のキャラクター
 
-応答のキャラクターは `ansible/roles/claude/files/characters/` から 1 つ選び、
+応答のキャラクターは `agents/characters/` から 1 つ選び、
 `~/.claude/rules/character.md` に置く。既定は `zundamon`、`none` でキャラクターを使わない。
 選んだキャラクターは Codex と Antigravity CLI のグローバル指示にも入る。
 
@@ -239,7 +239,7 @@ dotfiles character set pico
 - ファイル名は英小文字・数字・`-` だけにする。それ以外の名前は記録に残しても読めないため、
   選択肢に出さず、名前を渡してもプレイブックが止める
 - `characters/zundamon.md` と同じく「プロフィール」「文末と言い回し」「場面ごとの反応」の節を書く。
-  振る舞いの規則は `files/AGENTS.md` の「場面ごとの振る舞い」にあり、キャラクターのファイルは声だけを持つ
+  振る舞いの規則は `agents/AGENTS.md` の「場面ごとの振る舞い」にあり、キャラクターのファイルは声だけを持つ
 - 「場面ごとの反応」の場面の名前は `AGENTS.md` の表と揃える。反応の言葉が要らない場面は「入れない」と書く
 - Antigravity CLI が 1 つのファイルから読む 24,000 バイトに収める。表の桁揃えの空白は配るときに詰めるので数えない。
   超えるとテストが落ちる
@@ -248,7 +248,7 @@ dotfiles character set pico
 
 `claude` ロールは、プラグインとそのマーケットプレイスを `~/.claude/settings.json` の `enabledPlugins` と
 `extraKnownMarketplaces` に宣言する。宣言は `ansible/roles/claude/vars/main.yml` の `claude_plugin_settings` にあり、
-`files/settings.json` の後に重ねる。
+`agents/settings.json` の後に重ねる。
 
 | プラグイン                                                                                                                                                  | 中身                                                                                                                                                                                 | バージョン                                                  |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
@@ -260,21 +260,21 @@ anthropics/claude-plugins-official にはタグが無く、マーケットプレ
 マーケットプレイスを書き、そこで frontend-design の取得元をコミット SHA で指す（vars の `claude_marketplace`）。
 Claude Code はこのディレクトリを写さずにその場で読むので、残しておく。
 
-どの文章を `explain-before-shorten` と `yomiyasu:yomiyasu` で推敲するかは、共有のグローバル指示（`files/AGENTS.md`）の「手順を持つ skill」の節が決める。
+どの文章を `explain-before-shorten` と `yomiyasu:yomiyasu` で推敲するかは、共有のグローバル指示（`agents/AGENTS.md`）の「手順を持つ skill」の節が決める。
 この節は Codex のグローバル指示にも入り、Codex には `codex` ロールが同じバージョンの skill を置く
 （[Codex / ChatGPT のグローバル指示](#codex--chatgpt-のグローバル指示)）。
 
-応答本文の言語は、フック `files/hooks/reply-language-guard.py` が見る。ツールのバッチの後（`PostToolBatch`）に、
+応答本文の言語は、フック `agents/hooks/reply-language-guard.py` が見る。ツールのバッチの後（`PostToolBatch`）に、
 まだ見ていない直近の応答本文（画面で要約に置き換わった合間の一文を含む）が英語ならそれを、英語の術語を漢字に置き換えた造語（version を「版」と書くなど）が
 あればその語を名指しして、日本語の書き方に戻す一文を差し込む。最終応答（`Stop`）は英語のときだけ日本語で書き直させる。
 造語は応答本文に加えて、Write と Edit で書いた文書（`.md`・`.markdown`・`.txt`・`.html`）の本文からも拾う。
 拾うのはこのプラグインの lint（`installed_plugins.json` の `installPath` から読む）で、作業ディレクトリから上にたどった git の
 最上位の `.yomiyasu-words/` を使う。`allow.txt` の語は名指しせず、`flag.txt` と `flag-patterns.txt` に当たった語は名指しし、`flag.txt` に使う語があれば添える。
 lint の辞書に無い語（LLM の context を指す「文脈」、区分を指す「帯」、テスト用のモックやスタブを指す「偽の」、推測を指す「推す」など）は、全プロジェクトで見るよう
-`files/hooks/yomiyasu-words/flag-patterns.txt` に書く。yomiyasu は 1 つのフォルダしか読まないので、フックがプロジェクトの一覧に重ねて渡す。
+`agents/hooks/yomiyasu-words/flag-patterns.txt` に書く。yomiyasu は 1 つのフォルダしか読まないので、フックがプロジェクトの一覧に重ねて渡す。
 この一覧はフックの中でだけ効き、`/yomiyasu` で推敲するときの lint には入らない。プラグインが無いときは英語の検査だけをする。
 
-何も調べていないのに「確かめました」と書き出した応答は、フック `files/hooks/claim-evidence-guard.py` が見つけて訂正させる。
+何も調べていないのに「確かめました」と書き出した応答は、フック `agents/hooks/claim-evidence-guard.py` が見つけて訂正させる。
 対象は、書き出しの文が「確かめました」「確認しました」などと言い切っていて、ユーザーの発言の後に調べた結果がまだ 1 つも
 返っていないものである。ツールの前の一文なら次の本文で訂正させ（`PostToolBatch`）、最終応答なら書き直させる（`Stop`）。
 進行表の更新や `AskUserQuestion` の結果は調べた結果に数えない。次のものは見つけられない。
@@ -294,7 +294,7 @@ lint の辞書に無い語（LLM の context を指す「文脈」、区分を�
 ならないので使っていない。デスクトップアプリは書きかけの文も受け取る設定（`--include-partial-messages`）で Claude Code を
 起動している。この設定では、書きかけの文が元のまま先に届き、差し替わるのは完成したメッセージだけで、会話記録にも元の文が
 残る（Claude Code 2.1.347 で実測）。
-キャラクターの例文の書き出しは応答に写りやすいので、`files/characters/` の例文も「確かめました」で始めない。これはテストが確かめる。
+キャラクターの例文の書き出しは応答に写りやすいので、`agents/characters/` の例文も「確かめました」で始めない。これはテストが確かめる。
 
 プレイブックはプラグインを取得しない。宣言を読んだ Claude Code が、セッションの開始後にマーケットプレイスを
 登録して（github のものはクローンして）プラグインを取得する。宣言だけの状態では、マーケットプレイスがまだ登録されて
@@ -337,7 +337,7 @@ claude plugin update yomiyasu@yomiyasu
 `dotfiles bump --steps apply` と `dotfiles update` の dotfiles の適用（`d`）は、プレイブックの後に `dotfiles after-apply` を流す。
 これは入っているバージョンが固定値と違うときだけ、この 2 行を流す。固定値より新しいものも固定値に戻す（宣言と食い違うと読み込まれないため）。
 プレイブックを手で流したときなど、適用の後もずれが残っていれば、`dotfiles check` の dotfiles の節に出て、`dotfiles update` の `d` で
-`dotfiles after-apply` だけを流せる。出すのは、dotfiles の適用と同じく checkout が master の上にあり、`ansible/` にコミットしていない変更が
+`dotfiles after-apply` だけを流せる。出すのは、dotfiles の適用と同じく checkout が master の上にあり、`ansible/` か `agents/` にコミットしていない変更が
 無いときだけで、`dotfiles after-apply` を直接流したときも同じ条件で止まる。
 
 Codex の側は手で揃えなくてよい。プレイブックが clone を新しいタグへ checkout し直し、リンクはそのまま新しいバージョンを指す。
@@ -372,8 +372,8 @@ Codex の側も外すときは、`ansible/roles/codex/tasks/skills.yml` から�
 `skills.yml` の取り込みと `codex_skills_dir` は、Claude Code と共有する skill（[Codex / ChatGPT のグローバル指示](#codex--chatgpt-のグローバル指示)）が
 使うので残す。配置先の `~/.agents/skills/yomiyasu`（リンク）と `~/.local/share/yomiyasu`（`XDG_DATA_HOME` があればその下）は
 `evacuate` で退避する。yomiyasu のタスクを残したまま `claude_yomiyasu_version` を消すと、codex ロールがバージョンを読めずに止まる。
-両方から外すときは、`files/AGENTS.md` の「手順を持つ skill」の推敲の項目から yomiyasu の部分を消し、
-`files/skills/explain-before-shorten/SKILL.md` の yomiyasu との分担の記述も直す。残すと、無い skill で推敲するよう指示し続ける。
+両方から外すときは、`agents/AGENTS.md` の「手順を持つ skill」の推敲の項目から yomiyasu の部分を消し、
+`agents/skills/explain-before-shorten/SKILL.md` の yomiyasu との分担の記述も直す。残すと、無い skill で推敲するよう指示し続ける。
 推敲の項目は explain-before-shorten の指示と同じ項目なので、項目ごと消すとそちらの指示も消える。
 
 frontend-design を外すときは、vars から `claude_frontend_design_skill_url`・`claude_frontend_design_source`・
@@ -402,18 +402,18 @@ evacuate -n codex-frontend-design ~/.agents/skills/frontend-design "${XDG_DATA_H
 
 ## 作業の途中で別の作業を頼んだとき
 
-作業の途中で届いた発言を、Claude Code は中止・変更・質問・別の作業に分けて扱う（`files/AGENTS.md` の「作業の途中で発言が
+作業の途中で届いた発言を、Claude Code は中止・変更・質問・別の作業に分けて扱う（`agents/AGENTS.md` の「作業の途中で発言が
 届いたとき」）。別の作業なら、途中だった作業をメインが続け、別の作業は `orchestrate` の手順で worktree の subagent に出して
 push まで進める。Issue を立てるかと PR を作るかは、途中だった作業が済むか返事待ちになったときに聞く。このために、
 `orchestrate` はモデルからも呼べるようにしている。
 
 作業の途中でなくても、頼んだ作業は別のセッションや提案カードに分けない。別の PR に分かれる独立した作業が複数あれば、
-同じ手順で subagent に出す（`files/AGENTS.md` の「サブエージェント」）。
+同じ手順で subagent に出す（`agents/AGENTS.md` の「サブエージェント」）。
 
 ## `/orchestrate` の担当を見るフック
 
 `/orchestrate` を呼んだセッションが、始めた作業を途中で置いたり、頼まれていない作業を探して勧めたりしないよう、2 つのフックが
-セッションの担当を見る。発言をどう解釈したかはフックには分からない。発言を広げて読まない規則は `files/AGENTS.md` の「作業の範囲」に
+セッションの担当を見る。発言をどう解釈したかはフックには分からない。発言を広げて読まない規則は `agents/AGENTS.md` の「作業の範囲」に
 置き、フックは、広げて読んだ結果の書き込み・問い・検索を止める。担当とは、そのセッションで作った PR と Issue、着手の目印を付けた Issue、ユーザーが番号か URL で頼んだ
 PR と Issue である。会話記録から拾うので、会話の要約より前の分も入る。頼む言い方が掛かっている番号だけを数え、ユーザーが尋ねたか読むよう
 言っただけのもの、苦情の中のもの、「#24 の後に」「#24 を参考に」のように引き合いに出しただけのものは、頼まれたことにしない。マージを
@@ -426,7 +426,7 @@ python3 ~/.claude/hooks/session_scope.py            # 今のセッション。--
 python3 ~/.claude/hooks/session_scope.py <セッションの ID>
 ```
 
-`files/hooks/orchestrate-scope-guard.py` は、ツールを呼ぶ前（`PreToolUse`）に次のものを止める。
+`agents/hooks/orchestrate-scope-guard.py` は、ツールを呼ぶ前（`PreToolUse`）に次のものを止める。
 
 | 止めるもの                                                                                              | 対象のセッション                                         | 通し方                                                          |
 | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------- |
@@ -438,7 +438,7 @@ python3 ~/.claude/hooks/session_scope.py <セッションの ID>
 `gh pr merge` は許可規則で確認なしに通るので、担当の外の PR をマージする前に止めるのはこのフックだけである。フックが止めないことは、
 マージの承認にはならない。
 
-`files/hooks/orchestrate-slots-guard.py` は、ターンの終わり（`Stop`）に次のときだけ一文を差し込んで続けさせる。
+`agents/hooks/orchestrate-slots-guard.py` は、ターンの終わり（`Stop`）に次のときだけ一文を差し込んで続けさせる。
 
 | いつ                                                                                                               | 差し込む文                                              |
 | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
@@ -481,7 +481,7 @@ PR と Issue の今の状態は `gh api graphql` で GitHub に聞く（5 秒で
 
 ## 作業の規則に反するコマンドを止めるフック
 
-`files/hooks/` の次の 3 本は、Bash のコマンドが動く前（`PreToolUse`）に次のものを止める。`guard-publish.py` はユーザーの確認画面に回し、
+`agents/hooks/` の次の 3 本は、Bash のコマンドが動く前（`PreToolUse`）に次のものを止める。`guard-publish.py` はユーザーの確認画面に回し、
 ほかは直し方を Claude に渡す。コマンドの読み方と失敗したときの扱いは `command_guard.py` に置き、3 本が import する。Codex にも登録する。
 
 | フック                     | 止めるもの                                                                                                         | 通し方                                                         |
@@ -555,17 +555,17 @@ Claude Code が自分で決めたルールや、メモリに残した教訓は�
 | 全プロジェクトのメモリと、セッション状態ファイルの「決まった前提」 | `/rule-inventory memory`。根拠に当たって残す・直す・移す・退避に分け、承認された分だけを変える |
 | `CLAUDE.md`・rules・skill の文面                                   | `/doctor prompt-audit`                                                                         |
 
-候補は `files/skills/rule-inventory/scripts/inventory.py` が集める。期限切れ、索引の漏れ、根拠を辿れないメモリ、名前の似た組、
+候補は `agents/skills/rule-inventory/scripts/inventory.py` が集める。期限切れ、索引の漏れ、根拠を辿れないメモリ、名前の似た組、
 元のディレクトリが無くなった状態ファイルを JSON で出すだけで、記憶のファイルは書き換えない。要らないかどうかは機械では決まらないので、
 自動では消さない。
 
-`files/hooks/rule-inventory-notice.py` は、期限切れのメモリがあるか、最後の棚卸しから 30 日たつと、新しいセッションの開始時に画面で知らせる。
+`agents/hooks/rule-inventory-notice.py` は、期限切れのメモリがあるか、最後の棚卸しから 30 日たつと、新しいセッションの開始時に画面で知らせる。
 知らせは 7 日に 1 回までで、Claude のコンテキストには入れない。時刻は `~/.local/state/rule-inventory/` に置く。
 会話の中のルールには自動のきっかけが無いので、長い作業の途中で動きが慎重すぎると感じたときに呼ぶ。
 
 ## 利用枠の消費率の記録
 
-週と 5 時間の利用枠の消費率は、画面には出るが履歴が残らない。`files/skills/usage-limit-log/` の mod（Claude Code の
+週と 5 時間の利用枠の消費率は、画面には出るが履歴が残らない。`agents/skills/usage-limit-log/` の mod（Claude Code の
 フックのモジュール）が、値が動くたびに時刻と一緒にファイルへ足す。設定を変えた前後で、枠の減り方を比べるために使う。
 
 | 項目       | 内容                                                                                                              |
@@ -582,8 +582,8 @@ Claude Code が自分で決めたルールや、メモリに残した教訓は�
 CI には Claude Code が無いので流していない。
 
 ```sh
-claude plugin validate ansible/roles/claude/files/skills/usage-limit-log
-claude plugin test ansible/roles/claude/files/skills/usage-limit-log
+claude plugin validate agents/skills/usage-limit-log
+claude plugin test agents/skills/usage-limit-log
 ```
 
 やめるときは、リポジトリから消したうえで `evacuate -n usage-limit-log ~/.claude/skills/usage-limit-log` を流す。
@@ -629,13 +629,13 @@ Linux では、`install.sh` が使う `unzip` と `gpg` を先に sudo でパッ
 同じロールで、`agy` のグローバル指示も置く。`agy` は 1 つのファイルを 24,000 バイトで切り捨て、上限を変える設定は公式の文書にも
 設定ファイルのスキーマにも無いので、Claude Code と共有する原本から次の 3 つのファイルを作る。
 
-| 配置先                                       | 中身                                                                                                                                        |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `~/.gemini/GEMINI.md`                        | `ansible/roles/claude/files/AGENTS.md`。先頭に実行環境の違いの説明を足し、「キャラクター」の節と `antigravity_excluded_sections` の節を除く |
-| `~/.gemini/config/rules/character-common.md` | `AGENTS.md` の「キャラクター」の節                                                                                                          |
-| `~/.gemini/config/rules/character.md`        | 選択したキャラクター                                                                                                                        |
+| 配置先                                       | 中身                                                                                                                    |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `~/.gemini/GEMINI.md`                        | `agents/AGENTS.md`。先頭に実行環境の違いの説明を足し、「キャラクター」の節と `antigravity_excluded_sections` の節を除く |
+| `~/.gemini/config/rules/character-common.md` | `AGENTS.md` の「キャラクター」の節                                                                                      |
+| `~/.gemini/config/rules/character.md`        | 選択したキャラクター                                                                                                    |
 
-Claude Code の機能を前提にした節（`ansible/roles/antigravity/vars/main.yml` の `antigravity_excluded_sections`）と、`files/rules/` の規則は
+Claude Code の機能を前提にした節（`ansible/roles/antigravity/vars/main.yml` の `antigravity_excluded_sections`）と、`agents/rules/` の規則は
 入れていない。キャラクターの 2 つは、表の桁揃えの空白を詰めて置く。詰めないと `pico` が上限を超える。上限を超えたファイルは置かずに知らせる。
 `AGENTS.md` の見出しを変えたり節を足したりしたら、`antigravity_excluded_sections` も見直す。一覧の見出しが `AGENTS.md` にあることと、
 どのキャラクターでも上限に収まることは、`tests/test_antigravity_instructions.py` が CI で確かめる。
@@ -680,7 +680,7 @@ Claude Code・Codex・Antigravity CLI が、モデルの利用とは別に提供
   `settings.json` に書いても読まれないので、`agy` の `/config` でオフにする
 - Claude Code と Codex の会話をモデルの学習に使うかの選択。アカウントの側にあり、プレイブックからは変えられない
 
-`DISABLE_ERROR_REPORTING` は、`0` や `false` を入れても報告を止める。戻すときは `files/settings.json` と配置先の
+`DISABLE_ERROR_REPORTING` は、`0` や `false` を入れても報告を止める。戻すときは `agents/settings.json` と配置先の
 `~/.claude/settings.json` の両方からキーを消す。
 
 `codex` ロールは `config.toml` の 2 つの `enabled` だけを `ansible/roles/codex/files/turn_off_telemetry.py` で書き換える。
