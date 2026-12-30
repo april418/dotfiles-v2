@@ -3,17 +3,7 @@
 - name: Set Claude Code character
   hosts: localhost
   tasks:
-    - name: Select and copy the character
+    - name: Select the character and regenerate the global instructions
       ansible.builtin.include_role:
-        name: claude
+        name: agents
         tasks_from: character
-
-    - name: Regenerate Codex global instructions
-      ansible.builtin.include_role:
-        name: codex
-        tasks_from: instructions
-
-    - name: Regenerate Antigravity global instructions
-      ansible.builtin.include_role:
-        name: antigravity
-        tasks_from: instructions

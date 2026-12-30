@@ -1,0 +1,25 @@
+---
+# dotfiles check は、ここで記録したコミットと agent-config の HEAD を比べて未適用を判定する。
+- name: Read applied agent-config commit
+  ansible.builtin.command:
+    cmd: git rev-parse --show-toplevel HEAD
+    chdir: "{{ agent_config_dir }}"
+  register: agent_config_applied_rev
+  changed_when: false
+  failed_when: false
+  # check mode では command が実行されず、空の stdout が rc=0 で返って次のタスクが落ちる。
+  check_mode: false
+  when: agent_config_stat.stat.exists
+
+- name: Ensure dotfiles state directory exists
+  ansible.builtin.file:
+    path: "{{ agent_config_applied_file | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Record applied agent-config commit
+  ansible.builtin.copy:
+    content: "{{ {'repo': agent_config_applied_rev.stdout_lines[0], 'commit': agent_config_applied_rev.stdout_lines[1]} | to_nice_json }}\n"
+    dest: "{{ agent_config_applied_file }}"
+    mode: "0644"
+  when: agent_config_applied_rev.rc | default(1) == 0

@@ -1,0 +1,31 @@
+---
+# 無いときに clone するだけで、pull はしない。取り込みは dotfiles update に任せ、手元の作業を書き換えない。
+- name: Check if agent-config is already cloned
+  ansible.builtin.stat:
+    path: "{{ agent_config_dir }}/ansible/deploy.yml"
+  register: agent_config_stat
+
+- name: Clone agent-config
+  ansible.builtin.git:
+    repo: "{{ agent_config_repo }}"
+    dest: "{{ agent_config_dir }}"
+    update: false
+  environment:
+    # 認証を求められたら、待たずに失敗させる。
+    GIT_TERMINAL_PROMPT: "0"
+  register: agent_config_clone
+  # 止めるとほかのツールの導入まで飛ぶので、配置だけを飛ばして知らせる。
+  failed_when: false
+  when: not agent_config_stat.stat.exists
+
+- name: Check if agent-config is available
+  ansible.builtin.stat:
+    path: "{{ agent_config_dir }}/ansible/deploy.yml"
+  register: agent_config_stat
+
+- name: Debug agent-config is not available
+  ansible.builtin.debug:
+    msg: >-
+      {{ agent_config_dir }} is not a checkout of {{ agent_config_repo }}; agent instructions, skills and hooks are not
+      deployed. Clone it and rerun ({{ agent_config_clone.msg | default('no error from git', true) }})
+  when: not agent_config_stat.stat.exists

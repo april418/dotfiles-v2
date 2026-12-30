@@ -1,0 +1,7 @@
+---
+- name: Fetch agent-config
+  ansible.builtin.include_tasks: fetch.yml
+
+- name: Deploy agent-config
+  ansible.builtin.include_tasks: "{{ agent_config_dir }}/ansible/deploy.yml"
+  when: agent_config_stat.stat.exists
