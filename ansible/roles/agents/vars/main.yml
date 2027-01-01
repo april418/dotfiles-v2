@@ -10,4 +10,4 @@ agent_config_applied_file: "{{ ansible_facts['env'].XDG_STATE_HOME | default(ans
 # agent-config に渡す。ほかの固定値と同じく dotfiles check と bump で扱うので、ここで持つ。
 # マーケットプレイスの github source は ref（ブランチかタグ）でしか固定できず、SHA を書けないのでタグで固定する。
 # dotfiles: tags https://github.com/nanaism/yomiyasu
-claude_yomiyasu_version: "v3.5.1"
+claude_yomiyasu_version: "v3.6.1"
